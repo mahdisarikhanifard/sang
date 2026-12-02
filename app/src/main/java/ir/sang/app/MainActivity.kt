@@ -1,95 +1,340 @@
 package ir.sang.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Typeface
+import android.graphics.Color
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.*
+import android.content.ContentValues
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 
 class MainActivity : Activity() {
-    private val navy = 0xFF183247.toInt()
-    private val ink = 0xFF243746.toInt()
-    private val muted = 0xFF647887.toInt()
-    private val canvas = 0xFFF3F6F8.toInt()
-    private val accent = 0xFF16836D.toInt()
+    private lateinit var db: SangDatabase
+    private val navy = Color.rgb(21,43,62)
+    private val teal = Color.rgb(17,132,111)
+    private val bg = Color.rgb(242,246,248)
+    private val ink = Color.rgb(35,52,66)
+    private val muted = Color.rgb(105,123,137)
+    private val white = Color.WHITE
+    private val containers = HashMap<Int,LinearLayout>()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = navy
-        window.navigationBarColor = navy
-        window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        renderHome()
+        db=SangDatabase(this)
+        window.statusBarColor=navy
+        window.navigationBarColor=navy
+        window.decorView.layoutDirection=View.LAYOUT_DIRECTION_RTL
+        dashboard()
     }
 
-    private fun renderHome() {
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(canvas)
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(18), dp(20), dp(18), dp(18))
+    private fun dashboard() {
+        val p=page()
+        p.addView(header("SANG","مدیریت هوشمند تولید سنگ اسلب"))
+        p.addView(section("نمای کلی کارخانه","خلاصه وضعیت خرید، تولید و موجودی"))
+        val blocks=db.scalar("SELECT COUNT(*) FROM blocks")
+        val active=db.scalar("SELECT COUNT(*) FROM blocks WHERE status NOT IN ('تکمیل‌شده','بسته‌شده')")
+        val area=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE status='موجود'")
+        val costs=db.scalar("SELECT COALESCE(SUM(purchaseCost+transportCost),0) FROM blocks")+db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")
+        p.addView(statRow(stat("تعداد کوپ‌ها",blocks.toString(),"پرونده ثبت‌شده"),stat("در حال فرآوری",active.toString(),"پرونده فعال")))
+        p.addView(statRow(stat("موجودی اسلب",fmt(area.toDouble())+" م²","قابل فروش"),stat("هزینه ثبت‌شده",money(costs),"ریال")))
+        p.addView(section("عملیات اصلی","تمام بخش‌ها به پرونده‌های واقعی متصل هستند"))
+        action(p,"＋  ثبت کوپ جدید","ثبت معدن، فروشنده، وزن، ابعاد، خرید و حمل"){blockForm()}
+        action(p,"▤  پرونده‌های کوپ","سوابق خرید، هزینه‌ها، مراحل و تولید هر کوپ"){blocksPage()}
+        action(p,"⚙  مراحل فرآوری و تعرفه‌ها","تعریف مراحل و واحد محاسبه هزینه‌ها"){stagesPage()}
+        action(p,"▦  تولید و انبار اسلب","ثبت اسلب، متراژ، ضخامت، کیفیت و فروش"){inventoryPage()}
+        action(p,"▥  هزینه‌های عمومی کارخانه","ثبت هزینه مشترک و روش تخصیص"){expenseForm(null,true)}
+        action(p,"▧  گزارش‌های مدیریتی","بهای تمام‌شده، راندمان، ضایعات و فروش"){reportsPage()}
+        p.addView(note("نسخه اولیه آفلاین است؛ اطلاعات روی همین دستگاه ذخیره می‌شود. پشتیبان‌گیری منظم ضروری است."))
+        setContentView(navigation(p,"خانه"))
+    }
+
+    private fun blocksPage() {
+        val p=page(); p.addView(header("پرونده‌های کوپ","هر کوپ یک پرونده مستقل دارد"))
+        p.addView(primary("＋ ایجاد پرونده کوپ"){blockForm()})
+        var count=0
+        db.rows("SELECT id,code,stoneType,status FROM blocks ORDER BY id DESC") {
+            count++
+            val id=it.getLong(0); val code=it.getString(1)?: ""; val type=it.getString(2)?: "سنگ"; val status=it.getString(3)?: ""
+            action(p,"کوپ "+code,type+" • "+status){blockDetail(id)}
         }
-        val scroll = ScrollView(this).apply { addView(page) }
+        if(count==0) p.addView(empty("هنوز کوپی ثبت نشده است","برای شروع، پرونده اولین کوپ را ایجاد کنید."))
+        setContentView(navigation(p,"کوپ‌ها"))
+    }
 
-        page.addView(label("SANG  |  مدیریت تولید سنگ اسلب", 22, navy, true))
-        page.addView(label("مدیریت یکپارچه از خرید کوپ تا تولید و فروش", 13, muted, false).withTop(6))
-        page.addView(space(22))
-
-        val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            setBackgroundColor(0xFFFFFFFF.toInt())
+    private fun blockDetail(id:Long) {
+        var code=""; var type=""; var quarry=""; var supplier=""; var status=""; var weight=0.0; var purchase=0L; var transport=0L
+        db.rows("SELECT code,stoneType,quarry,supplier,status,weight,purchaseCost,transportCost FROM blocks WHERE id=?",arrayOf(id.toString())) {
+            code=it.getString(0)?: ""; type=it.getString(1)?: ""; quarry=it.getString(2)?: ""; supplier=it.getString(3)?: ""
+            status=it.getString(4)?: ""; weight=it.getDouble(5); purchase=it.getLong(6); transport=it.getLong(7)
         }
-        summary.addView(label("نمای کلی کارگاه", 17, ink, true))
-        summary.addView(label("هنوز کوپی ثبت نشده است. برای شروع، پرونده اولین کوپ را ایجاد کنید.", 14, muted, false).withTop(10))
-        page.addView(summary)
-
-        page.addView(label("عملیات اصلی", 17, ink, true).withTop(24))
-        addAction(page, "＋  ثبت کوپ جدید", "ثبت اطلاعات معدن، فروشنده، ابعاد، وزن، قیمت خرید و حمل")
-        addAction(page, "▤  پرونده‌های کوپ", "مشاهده سوابق خرید، مراحل فرآوری، هزینه‌ها و تولید هر کوپ")
-        addAction(page, "⚙  مراحل و هزینه‌ها", "تعریف مراحل فرآوری، تعرفه‌ها، مواد مصرفی و هزینه‌های عمومی")
-        addAction(page, "▦  تولید و انبار اسلب", "ثبت ابعاد تک‌تک اسلب‌ها، متراژ، ضخامت و درجه کیفیت")
-        addAction(page, "⇧  فروش و گزارش‌ها", "ثبت فروش و مشاهده بهای تمام‌شده، راندمان و سود")
-
-        page.addView(label("نسخه ۱.۰.۰ — اسکلت اولیه", 11, muted, false).withTop(26))
-        setContentView(scroll)
+        val expenses=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE blockId=?",arrayOf(id.toString()))
+        val area=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
+        val n=db.scalar("SELECT COUNT(*) FROM slabs WHERE blockId=?",arrayOf(id.toString()))
+        val p=page(); p.addView(header("پرونده کوپ "+code,type+" • "+status))
+        p.addView(info("مشخصات خرید",listOf("معدن" to quarry,"فروشنده" to supplier,"وزن" to fmt(weight)+" تن","خرید" to money(purchase)+" ریال","حمل" to money(transport)+" ریال")))
+        p.addView(statRow(stat("کل هزینه",money(purchase+transport+expenses),"ریال"),stat("تولید",fmt(area.toDouble())+" م²",n.toString()+" اسلب")))
+        p.addView(section("عملیات پرونده","هر ثبت به همین کوپ متصل می‌شود"))
+        action(p,"＋ ثبت هزینه / مرحله فرآوری","برش، رزین، توری، ساب، پولیش و غیره"){expenseForm(id,false)}
+        action(p,"▦ ثبت اسلب تولیدشده","ابعاد، ضخامت، درجه کیفیت و متراژ خودکار"){slabForm(id)}
+        action(p,"▤ ریز هزینه‌های کوپ","مشاهده هزینه‌های مستقیم"){expensesPage(id)}
+        action(p,"▧ اسلب‌های این کوپ","مشاهده خروجی تولید"){slabsPage(id)}
+        action(p,"✎ تغییر وضعیت پرونده","خریداری‌شده، در حال فرآوری، تکمیل‌شده یا بسته‌شده"){statusDialog(id,status)}
+        setContentView(navigation(p,"کوپ‌ها"))
     }
 
-    private fun addAction(parent: LinearLayout, title: String, description: String) {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(15), dp(14), dp(15), dp(14))
-            setBackgroundColor(0xFFFFFFFF.toInt())
+    private fun expensesPage(id:Long) {
+        val p=page(); p.addView(header("هزینه‌های کوپ","ریز هزینه‌های ثبت‌شده"))
+        db.rows("SELECT title,amount,category,expenseDate FROM expenses WHERE blockId=? ORDER BY id DESC",arrayOf(id.toString())) {
+            p.addView(info(it.getString(0)?: "هزینه",listOf("مبلغ" to money(it.getLong(1))+" ریال","گروه" to (it.getString(2)?: "—"),"تاریخ" to (it.getString(3)?: "—"))))
         }
-        card.addView(label(title, 16, navy, true))
-        card.addView(label(description, 12, muted, false).withTop(6))
-        parent.addView(card.withTop(10))
+        p.addView(primary("＋ ثبت هزینه"){expenseForm(id,false)})
+        setContentView(navigation(p,"کوپ‌ها"))
     }
 
-    private fun label(value: String, size: Int, color: Int, bold: Boolean) =
-        TextView(this).apply {
-            text = value
-            textSize = size.toFloat()
-            setTextColor(color)
-            gravity = Gravity.RIGHT
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            textDirection = View.TEXT_DIRECTION_RTL
+    private fun stagesPage() {
+        val p=page(); p.addView(header("مراحل فرآوری","تعریف‌پذیر بر اساس تعرفه و واحد"))
+        p.addView(primary("＋ تعریف مرحله جدید"){stageForm()})
+        db.rows("SELECT id,name,unit,defaultRate,active FROM stages ORDER BY sortOrder,id") {
+            val id=it.getLong(0); val name=it.getString(1)?: ""; val unit=it.getString(2)?: ""; val rate=it.getLong(3); val active=it.getInt(4)==1
+            action(p,name,"واحد: "+unit+" • نرخ پایه: "+money(rate)+" ریال • "+if(active) "فعال" else "غیرفعال"){
+                AlertDialog.Builder(this).setTitle(name).setItems(arrayOf("ویرایش نام و تعرفه","فعال / غیرفعال")) { _,which ->
+                    if(which==0) {
+                        val f=fields(listOf("نام مرحله","واحد محاسبه","نرخ پایه ریال"))
+                        f[0].setText(name); f[1].setText(unit); f[2].setText(rate.toString())
+                        formDialog("ویرایش مرحله",f) {
+                            val v=ContentValues().apply { put("name",f[0].text.toString()); put("unit",f[1].text.toString()); put("defaultRate",longNum(f[2].text.toString())) }
+                            db.update("stages",v,"id=?",arrayOf(id.toString())); stagesPage()
+                        }
+                    } else {
+                        db.update("stages",ContentValues().apply{put("active",if(active) 0 else 1)},"id=?",arrayOf(id.toString())); stagesPage()
+                    }
+                }.setNegativeButton("بستن",null).show()
+            }
         }
-
-    private fun space(height: Int) = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(1, dp(height))
+        p.addView(note("نرخ پایه برای پیشنهاد در فرم هزینه است؛ مبلغ واقعی هر عملیات را می‌توان متناسب با همان کوپ ثبت کرد."))
+        setContentView(navigation(p,"مراحل"))
     }
 
-    private fun View.withTop(top: Int): View {
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(top) }
-        return this
+    private fun inventoryPage() {
+        val p=page(); p.addView(header("انبار اسلب","موجودی آماده فروش"))
+        val area=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE status='موجود'")
+        val count=db.scalar("SELECT COUNT(*) FROM slabs WHERE status='موجود'")
+        p.addView(statRow(stat("متراژ موجود",fmt(area.toDouble())+" م²","قابل فروش"),stat("تعداد اسلب",count.toString(),"در انبار")))
+        db.rows("SELECT s.id,s.slabCode,s.area,s.grade,s.thicknessMm,b.code FROM slabs s JOIN blocks b ON b.id=s.blockId WHERE s.status='موجود' ORDER BY s.id DESC") {
+            val id=it.getLong(0); val code=it.getString(1)?: "اسلب"; val a=it.getDouble(2); val grade=it.getString(3)?: ""; val thick=it.getDouble(4); val block=it.getString(5)?: ""
+            action(p,code+" • "+fmt(a)+" مترمربع","کوپ "+block+" • "+fmt(thick)+" میلی‌متر • "+grade){slabMenu(id,code,a)}
+        }
+        if(count==0L) p.addView(empty("موجودی خالی است","اسلب را از داخل پرونده کوپ ثبت کنید."))
+        setContentView(navigation(p,"انبار"))
     }
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun slabsPage(blockId:Long) {
+        val p=page(); p.addView(header("اسلب‌های کوپ","ابعاد، ضخامت و درجه کیفیت"))
+        db.rows("SELECT id,slabCode,area,grade,thicknessMm,status FROM slabs WHERE blockId=? ORDER BY id DESC",arrayOf(blockId.toString())) {
+            val id=it.getLong(0); val code=it.getString(1)?: "اسلب"; val a=it.getDouble(2)
+            action(p,code+" • "+fmt(a)+" مترمربع",(it.getString(3)?: "")+" • "+fmt(it.getDouble(4))+" میلی‌متر • "+(it.getString(5)?: "")){slabMenu(id,code,a)}
+        }
+        p.addView(primary("＋ ثبت اسلب"){slabForm(blockId)})
+        setContentView(navigation(p,"کوپ‌ها"))
+    }
+
+    private fun reportsPage() {
+        val p=page(); p.addView(header("گزارش مدیریتی","نمای مالی و عملکرد تولید"))
+        val purchase=db.scalar("SELECT COALESCE(SUM(purchaseCost+transportCost),0) FROM blocks")
+        val expense=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")
+        val cost=purchase+expense
+        val production=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE grade NOT LIKE '%ضایعات%'")
+        val sold=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM sales")
+        val revenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales")
+        p.addView(info("خلاصه هزینه و تولید",listOf(
+            "تعداد پرونده کوپ" to db.scalar("SELECT COUNT(*) FROM blocks").toString(),
+            "خرید و حمل" to money(purchase)+" ریال",
+            "هزینه‌های فرآوری و عمومی" to money(expense)+" ریال",
+            "کل هزینه ثبت‌شده" to money(cost)+" ریال",
+            "متراژ تولید سالم" to fmt(production.toDouble())+" مترمربع",
+            "متراژ فروخته‌شده" to fmt(sold.toDouble())+" مترمربع",
+            "درآمد فروش" to money(revenue)+" ریال",
+            "میانگین هزینه / متر تولید" to if(production>0) money(cost/production)+" ریال" else "—",
+            "سود ناخالص تخمینی" to money(revenue-(if(production>0) cost*sold/production else 0))+" ریال"
+        )))
+        p.addView(note("این جمع‌بندی اولیه است. تخصیص دقیق هزینه‌های عمومی به هر کوپ و محاسبه بهای تمام‌شده هر اسلب در موتور بهای تمام‌شده تکمیل خواهد شد."))
+        setContentView(navigation(p,"گزارش"))
+    }
+
+    private fun blockForm() {
+        val f=fields(listOf("کد کوپ (الزامی)","نوع سنگ","نام معدن","فروشنده","تاریخ خرید","وزن (تن)","طول (سانتی‌متر)","عرض (سانتی‌متر)","ارتفاع (سانتی‌متر)","قیمت خرید (ریال)","هزینه حمل (ریال)","توضیحات"))
+        formDialog("ایجاد پرونده کوپ",f) {
+            val code=f[0].text.toString().trim()
+            if(code.isBlank()) { toast("کد کوپ الزامی است"); return@formDialog }
+            val v=ContentValues().apply {
+                put("code",code); put("stoneType",f[1].text.toString()); put("quarry",f[2].text.toString()); put("supplier",f[3].text.toString())
+                put("purchaseDate",f[4].text.toString()); put("weight",number(f[5].text.toString()))
+                put("length",number(f[6].text.toString())); put("width",number(f[7].text.toString())); put("height",number(f[8].text.toString()))
+                put("purchaseCost",longNum(f[9].text.toString())); put("transportCost",longNum(f[10].text.toString())); put("notes",f[11].text.toString())
+            }
+            val id=db.insert("blocks",v)
+            if(id>0) { toast("پرونده کوپ ثبت شد"); blockDetail(id) } else toast("کد کوپ تکراری است یا ثبت انجام نشد")
+        }
+    }
+
+    private fun expenseForm(blockId:Long?,overhead:Boolean) {
+        val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ","روش تخصیص هزینه عمومی","توضیحات"))
+        formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه فرآوری",f) {
+            if(f[0].text.isBlank()) { toast("عنوان هزینه را وارد کنید"); return@formDialog }
+            val v=ContentValues().apply {
+                if(blockId!=null) put("blockId",blockId)
+                put("title",f[0].text.toString()); put("category",f[1].text.toString()); put("amount",longNum(f[2].text.toString()))
+                put("quantity",number(f[3].text.toString())); put("unit",f[4].text.toString()); put("expenseDate",f[5].text.toString())
+                put("isOverhead",if(overhead) 1 else 0); put("allocation",f[6].text.toString()); put("notes",f[7].text.toString())
+            }
+            db.insert("expenses",v); toast("هزینه ثبت شد")
+            if(blockId!=null) blockDetail(blockId) else dashboard()
+        }
+    }
+
+    private fun slabForm(blockId:Long) {
+        val f=fields(listOf("کد اسلب","طول (سانتی‌متر)","عرض (سانتی‌متر)","ضخامت (میلی‌متر)","درجه کیفیت","توضیحات"))
+        formDialog("ثبت اسلب تولیدشده",f) {
+            val l=number(f[1].text.toString()); val w=number(f[2].text.toString())
+            if(l<=0 || w<=0) { toast("طول و عرض باید بیشتر از صفر باشند"); return@formDialog }
+            val area=l*w/10000.0
+            val v=ContentValues().apply {
+                put("blockId",blockId); put("slabCode",f[0].text.toString()); put("lengthCm",l); put("widthCm",w)
+                put("thicknessMm",number(f[3].text.toString())); put("area",area)
+                put("grade",f[4].text.toString().ifBlank{"درجه یک"}); put("notes",f[5].text.toString())
+            }
+            db.insert("slabs",v); toast("متراژ اسلب: "+fmt(area)+" مترمربع"); blockDetail(blockId)
+        }
+    }
+
+    private fun stageForm() {
+        val f=fields(listOf("نام مرحله","واحد محاسبه","نرخ پایه (ریال)","ترتیب نمایش"))
+        formDialog("تعریف مرحله فرآوری",f) {
+            if(f[0].text.isBlank()) { toast("نام مرحله را وارد کنید"); return@formDialog }
+            val v=ContentValues().apply { put("name",f[0].text.toString()); put("unit",f[1].text.toString().ifBlank{"مبلغ ثابت"}); put("defaultRate",longNum(f[2].text.toString())); put("sortOrder",number(f[3].text.toString()).toInt()) }
+            db.insert("stages",v); stagesPage()
+        }
+    }
+
+    private fun statusDialog(id:Long,current:String) {
+        val choices=arrayOf("خریداری‌شده","در حال فرآوری","تکمیل‌شده","بسته‌شده")
+        AlertDialog.Builder(this).setTitle("وضعیت پرونده").setSingleChoiceItems(choices,choices.indexOf(current).coerceAtLeast(0)){d,n->
+            db.update("blocks",ContentValues().apply{put("status",choices[n])},"id=?",arrayOf(id.toString())); d.dismiss(); blockDetail(id)
+        }.setNegativeButton("انصراف",null).show()
+    }
+
+    private fun slabMenu(id:Long,code:String,area:Double) {
+        AlertDialog.Builder(this).setTitle(code).setMessage("متراژ: "+fmt(area)+" مترمربع")
+            .setItems(arrayOf("ثبت فروش","خارج کردن از موجودی / ضایعات")){_,which->
+                if(which==0) saleForm(id,area) else {
+                    db.update("slabs",ContentValues().apply{put("status","خارج‌شده");put("grade","ضایعات")},"id=?",arrayOf(id.toString()))
+                    inventoryPage()
+                }
+            }.setNegativeButton("بستن",null).show()
+    }
+
+    private fun saleForm(slabId:Long,available:Double) {
+        var blockId=0L
+        db.rows("SELECT blockId FROM slabs WHERE id=?",arrayOf(slabId.toString())){blockId=it.getLong(0)}
+        val f=fields(listOf("متراژ فروش (مترمربع)","قیمت هر متر (ریال)","نام مشتری","تاریخ فروش","توضیحات"))
+        f[0].setText(fmt(available))
+        formDialog("ثبت فروش اسلب",f) {
+            val a=number(f[0].text.toString()); val price=longNum(f[1].text.toString())
+            if(a<=0 || a>available) { toast("متراژ فروش نامعتبر است"); return@formDialog }
+            val total=(a*price).toLong()
+            val v=ContentValues().apply { put("blockId",blockId); put("saleDate",f[3].text.toString()); put("area",a); put("unitPrice",price); put("total",total); put("customer",f[2].text.toString()); put("notes",f[4].text.toString()) }
+            db.insert("sales",v)
+            if(available-a<0.0001) db.update("slabs",ContentValues().apply{put("status","فروخته‌شده")},"id=?",arrayOf(slabId.toString()))
+            else db.update("slabs",ContentValues().apply{put("area",available-a)},"id=?",arrayOf(slabId.toString()))
+            toast("فروش ثبت شد: "+money(total)+" ریال"); inventoryPage()
+        }
+    }
+
+    private fun fields(names:List<String>):List<EditText> {
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8));layoutDirection=View.LAYOUT_DIRECTION_RTL}
+        val result=names.map { name ->
+            val e=EditText(this).apply {
+                hint=name; textSize=14f; setTextColor(ink); setHintTextColor(muted); gravity=Gravity.RIGHT
+                singleLine=true; layoutDirection=View.LAYOUT_DIRECTION_RTL; setPadding(dp(12),dp(8),dp(12),dp(8))
+                background=android.graphics.drawable.GradientDrawable().apply{setColor(Color.rgb(246,248,250));cornerRadius=dp(10).toFloat();setStroke(dp(1),Color.rgb(224,231,236))}
+            }
+            box.addView(e,LinearLayout.LayoutParams(-1,dp(50)).apply{bottomMargin=dp(7)})
+            e
+        }
+        containers[result.hashCode()]=box
+        return result
+    }
+
+    private fun formDialog(title:String,fields:List<EditText>,save:()->Unit) {
+        val box=containers.remove(fields.hashCode())?:LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}.also{b->fields.forEach{b.addView(it)}}
+        val scroll=ScrollView(this).apply{addView(box)}
+        val d=AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("ذخیره",null).setNegativeButton("انصراف",null).create()
+        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { save(); d.dismiss() } }
+        d.show()
+    }
+
+    private fun page()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg);layoutDirection=View.LAYOUT_DIRECTION_RTL;setPadding(dp(16),dp(14),dp(16),dp(18))}
+    private fun header(t:String,s:String):View {
+        val v=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(20),dp(18),dp(20));background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT,intArrayOf(Color.rgb(31,59,79),navy)).apply{cornerRadius=dp(18).toFloat()}}
+        v.addView(label(t,22,white,true)); v.addView(label(s,12,0xFFD4E0E7.toInt(),false).apply{setPadding(0,dp(7),0,0)})
+        return top(v,4)
+    }
+    private fun section(t:String,s:String):View {
+        val v=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(19),0,dp(8))}
+        v.addView(label(t,17,ink,true));v.addView(label(s,11,muted,false).apply{setPadding(0,dp(4),0,0)})
+        return v
+    }
+    private fun stat(t:String,v:String,s:String):View {
+        val c=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(13),dp(13),dp(13),dp(13));background=rounded(white,14)}
+        c.addView(label(t,11,muted,false));c.addView(label(v,18,teal,true).apply{setPadding(0,dp(7),0,dp(3))});c.addView(label(s,10,muted,false))
+        return top(c,8)
+    }
+    private fun statRow(a:View,b:View)=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;weightSum=2f;addView(a,weight());addView(b,weight())}.also{it.layoutParams=LinearLayout.LayoutParams(-1,-2)}
+    private fun action(p:LinearLayout,t:String,s:String,fn:()->Unit) {
+        val c=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(14),dp(15),dp(14));background=rounded(white,14);isClickable=true;isFocusable=true;setOnClickListener{fn()}}
+        c.addView(label(t,15,navy,true));c.addView(label(s,11,muted,false).apply{setPadding(0,dp(5),0,0)})
+        p.addView(top(c,9))
+    }
+    private fun info(t:String,items:List<Pair<String,String>>):View {
+        val c=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(14),dp(15),dp(14));background=rounded(white,14)}
+        c.addView(label(t,15,navy,true))
+        items.forEach{pair->
+            val r=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(8),0,dp(2))}
+            r.addView(label(pair.first,12,muted,false),LinearLayout.LayoutParams(0,-2,1f));r.addView(label(pair.second,12,ink,true));c.addView(r)
+        }
+        return top(c,10)
+    }
+    private fun note(t:String)=label(t,11,muted,false).apply{setPadding(dp(13),dp(13),dp(13),dp(13));background=rounded(Color.rgb(231,240,243),12);layoutParams=LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(15)}}
+    private fun empty(t:String,s:String):View {
+        val c=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(18),dp(25),dp(18),dp(25));background=rounded(white,14)}
+        c.addView(label("◇",28,teal,true));c.addView(label(t,15,ink,true).apply{setPadding(0,dp(7),0,0)});c.addView(label(s,11,muted,false).apply{setPadding(0,dp(5),0,0)})
+        return top(c,14)
+    }
+    private fun primary(t:String,fn:()->Unit)=Button(this).apply{text=t;isAllCaps=false;textSize=14f;setTextColor(white);backgroundTintList=android.content.res.ColorStateList.valueOf(teal);setOnClickListener{fn()};layoutParams=LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(12)}}
+    private fun navigation(content:LinearLayout,selected:String):View {
+        val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
+        outer.addView(ScrollView(this).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f))
+        val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;setBackgroundColor(white);elevation=dp(8).toFloat()}
+        listOf("خانه","کوپ‌ها","مراحل","انبار","گزارش").forEach{item->
+            val v=TextView(this).apply{text=item;gravity=Gravity.CENTER;textSize=10f;setTextColor(if(item==selected)teal else muted);setPadding(dp(2),dp(13),dp(2),dp(13));setOnClickListener{when(item){"خانه"->dashboard();"کوپ‌ها"->blocksPage();"مراحل"->stagesPage();"انبار"->inventoryPage();"گزارش"->reportsPage()}}}
+            bar.addView(v,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        outer.addView(bar);return outer
+    }
+    private fun label(t:String,size:Int,color:Int,bold:Boolean)=TextView(this).apply{text=t;textSize=size.toFloat();setTextColor(color);gravity=Gravity.RIGHT or Gravity.CENTER_VERTICAL;typeface=if(bold)Typeface.create("sans-serif",Typeface.BOLD) else Typeface.create("sans-serif",Typeface.NORMAL);textDirection=View.TEXT_DIRECTION_RTL}
+    private fun rounded(color:Int,r:Int)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(r).toFloat();setStroke(dp(1),if(color==white)Color.rgb(230,235,239) else color)}
+    private fun top(v:View,n:Int):View{v.layoutParams=LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(n)};return v}
+    private fun weight()=LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(4);marginEnd=dp(4)}
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    private fun number(s:String):Double=s.trim().replace(",","").replace("٬","").replace("٫",".").digits().toDoubleOrNull()?:0.0
+    private fun longNum(s:String)=number(s).toLong()
+    private fun String.digits()=map{c->when(c){in '۰'..'۹'->'0'+(c-'۰');in '٠'..'٩'->'0'+(c-'٠');else->c}}.joinToString("")
+    private fun fmt(n:Double)=DecimalFormat("#,##0.##",DecimalFormatSymbols(Locale.US)).format(n)
+    private fun money(n:Long)=DecimalFormat("#,##0",DecimalFormatSymbols(Locale.US)).format(n)
+    private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
 }
