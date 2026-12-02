@@ -49,6 +49,7 @@ class MainActivity : Activity() {
         action(p,"▦  تولید و انبار اسلب","ثبت اسلب، متراژ، ضخامت، کیفیت و فروش"){inventoryPage()}
         action(p,"▥  هزینه‌های عمومی کارخانه","ثبت هزینه مشترک و روش تخصیص"){expenseForm(null,true)}
         action(p,"▧  گزارش‌های مدیریتی","بهای تمام‌شده، راندمان، ضایعات و فروش"){reportsPage()}
+        action(p,"☷  پشتیبان‌گیری و بازیابی","خروجی گرفتن از اطلاعات یا بازیابی فایل پشتیبان"){backupMenu()}
         p.addView(note("نسخه اولیه آفلاین است؛ اطلاعات روی همین دستگاه ذخیره می‌شود. پشتیبان‌گیری منظم ضروری است."))
         setContentView(navigation(p,"خانه"))
     }
@@ -207,6 +208,55 @@ class MainActivity : Activity() {
         return share
     }
 
+    private fun backupMenu() {
+        AlertDialog.Builder(this).setTitle("پشتیبان‌گیری اطلاعات")
+            .setItems(arrayOf("ذخیره فایل پشتیبان","بازیابی از فایل پشتیبان")) { _, which ->
+                if(which==0) {
+                    val intent=android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                        type="application/octet-stream"
+                        putExtra(android.content.Intent.EXTRA_TITLE,"SANG-backup.db")
+                    }
+                    startActivityForResult(intent,7101)
+                } else {
+                    val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                        type="*/*"
+                    }
+                    startActivityForResult(intent,7102)
+                }
+            }.setNegativeButton("انصراف",null).show()
+    }
+
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(resultCode!=RESULT_OK || data?.data==null) return
+        try {
+            val uri=data.data!!
+            if(requestCode==7101) {
+                val source=getDatabasePath("sang.db")
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("امکان نوشتن فایل پشتیبان وجود ندارد")
+                toast("فایل پشتیبان ذخیره شد")
+            } else if(requestCode==7102) {
+                val temp=java.io.File(cacheDir,"sang-restore.db")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("فایل انتخاب‌شده قابل خواندن نیست")
+                db.close()
+                val target=getDatabasePath("sang.db")
+                target.parentFile?.mkdirs()
+                temp.copyTo(target,true)
+                db=SangDatabase(this)
+                toast("بازیابی انجام شد")
+                dashboard()
+            }
+        } catch(e:Exception) {
+            toast("خطا در پشتیبان‌گیری یا بازیابی: "+(e.message ?: "نامشخص"))
+        }
+    }
+
     private fun blockForm() {
         val f=fields(listOf("کد کوپ (الزامی)","نوع سنگ","نام معدن","فروشنده","تاریخ خرید","وزن (تن)","طول (سانتی‌متر)","عرض (سانتی‌متر)","ارتفاع (سانتی‌متر)","قیمت خرید (ریال)","هزینه حمل (ریال)","توضیحات"))
         formDialog("ایجاد پرونده کوپ",f) {
@@ -225,6 +275,7 @@ class MainActivity : Activity() {
 
     private fun expenseForm(blockId:Long?,overhead:Boolean) {
         val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ","روش تخصیص هزینه عمومی","توضیحات"))
+        f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ"
         formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه فرآوری",f) {
             if(f[0].text.isBlank()) { toast("عنوان هزینه را وارد کنید"); return@formDialog }
             val v=ContentValues().apply {
