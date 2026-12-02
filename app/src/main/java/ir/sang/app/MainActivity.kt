@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import android.content.ContentValues
 import java.text.DecimalFormat
@@ -23,6 +24,8 @@ class MainActivity : Activity() {
     private val white = Color.WHITE
     private val containers = HashMap<Int,LinearLayout>()
     private var validationFailed=false
+    private val screenHistory = java.util.ArrayDeque<View>()
+    private var clearHistoryOnNextNavigation = false
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,6 +34,18 @@ class MainActivity : Activity() {
         window.navigationBarColor=navy
         window.decorView.layoutDirection=View.LAYOUT_DIRECTION_RTL
         dashboard()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (screenHistory.isNotEmpty()) {
+            val previous = screenHistory.removeLast()
+            val root = findViewById<ViewGroup>(android.R.id.content)
+            root.removeAllViews()
+            root.addView(previous)
+        } else {
+            super.onBackPressed()
+        }
     }
 
     private fun dashboard() {
@@ -423,11 +438,25 @@ class MainActivity : Activity() {
     }
     private fun primary(t:String,fn:()->Unit)=Button(this).apply{text=t;isAllCaps=false;textSize=14f;setTextColor(white);backgroundTintList=android.content.res.ColorStateList.valueOf(teal);setOnClickListener{fn()};layoutParams=LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(12)}}
     private fun navigation(content:LinearLayout,selected:String):View {
+        val root = findViewById<ViewGroup>(android.R.id.content)
+        if (clearHistoryOnNextNavigation) {
+            clearHistoryOnNextNavigation = false
+            screenHistory.clear()
+        } else if (root.childCount > 0) {
+            val previous = root.getChildAt(0)
+            screenHistory.addLast(previous)
+            while (screenHistory.size > 30) screenHistory.removeFirst()
+        }
         val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
+        val topBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(5),dp(12),dp(5));setBackgroundColor(white);elevation=dp(3).toFloat()}
+        val back=TextView(this).apply{text="‹";textSize=30f;gravity=Gravity.CENTER;setTextColor(teal);setPadding(dp(12),0,dp(12),0);setOnClickListener{onBackPressed()}}
+        topBar.addView(back,LinearLayout.LayoutParams(dp(48),dp(48)))
+        topBar.addView(label(selected,14,navy,true),LinearLayout.LayoutParams(0,-2,1f))
+        outer.addView(topBar)
         outer.addView(ScrollView(this).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f))
         val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;setBackgroundColor(white);elevation=dp(8).toFloat()}
         listOf("خانه","کوپ‌ها","مراحل","انبار","گزارش").forEach{item->
-            val v=TextView(this).apply{text=item;gravity=Gravity.CENTER;textSize=10f;setTextColor(if(item==selected)teal else muted);setPadding(dp(2),dp(13),dp(2),dp(13));setOnClickListener{when(item){"خانه"->dashboard();"کوپ‌ها"->blocksPage();"مراحل"->stagesPage();"انبار"->inventoryPage();"گزارش"->reportsPage()}}}
+            val v=TextView(this).apply{text=item;gravity=Gravity.CENTER;textSize=10f;setTextColor(if(item==selected)teal else muted);setPadding(dp(2),dp(13),dp(2),dp(13));setOnClickListener{screenHistory.clear();clearHistoryOnNextNavigation=true;when(item){"خانه"->dashboard();"کوپ‌ها"->blocksPage();"مراحل"->stagesPage();"انبار"->inventoryPage();"گزارش"->reportsPage()}}}
             bar.addView(v,LinearLayout.LayoutParams(0,-2,1f))
         }
         outer.addView(bar);return outer
