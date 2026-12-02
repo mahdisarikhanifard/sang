@@ -366,7 +366,7 @@ class MainActivity : Activity() {
         val result=names.map { name ->
             val e=EditText(this).apply {
                 hint=name; textSize=14f; setTextColor(ink); setHintTextColor(muted); gravity=Gravity.RIGHT
-                singleLine=true; layoutDirection=View.LAYOUT_DIRECTION_RTL; setPadding(dp(12),dp(8),dp(12),dp(8))
+                setSingleLine(true); layoutDirection=View.LAYOUT_DIRECTION_RTL; setPadding(dp(12),dp(8),dp(12),dp(8))
                 background=android.graphics.drawable.GradientDrawable().apply{setColor(Color.rgb(246,248,250));cornerRadius=dp(10).toFloat();setStroke(dp(1),Color.rgb(224,231,236))}
             }
             box.addView(e,LinearLayout.LayoutParams(-1,dp(50)).apply{bottomMargin=dp(7)})
