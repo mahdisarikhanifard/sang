@@ -38,10 +38,10 @@ class MainActivity : Activity() {
         p.addView(section("نمای کلی کارخانه","خلاصه وضعیت خرید، تولید و موجودی"))
         val blocks=db.scalar("SELECT COUNT(*) FROM blocks")
         val active=db.scalar("SELECT COUNT(*) FROM blocks WHERE status NOT IN ('تکمیل‌شده','بسته‌شده')")
-        val area=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE status='موجود'")
+        val area=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE status='موجود'")
         val costs=db.scalar("SELECT COALESCE(SUM(purchaseCost+transportCost),0) FROM blocks")+db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")
         p.addView(statRow(stat("تعداد کوپ‌ها",blocks.toString(),"پرونده ثبت‌شده"),stat("در حال فرآوری",active.toString(),"پرونده فعال")))
-        p.addView(statRow(stat("موجودی اسلب",fmt(area.toDouble())+" م²","قابل فروش"),stat("هزینه ثبت‌شده",money(costs),"ریال")))
+        p.addView(statRow(stat("موجودی اسلب",fmt(area)+" م²","قابل فروش"),stat("هزینه ثبت‌شده",money(costs),"ریال")))
         p.addView(section("عملیات اصلی","تمام بخش‌ها به پرونده‌های واقعی متصل هستند"))
         action(p,"＋  ثبت کوپ جدید","ثبت معدن، فروشنده، وزن، ابعاد، خرید و حمل"){blockForm()}
         action(p,"▤  پرونده‌های کوپ","سوابق خرید، هزینه‌ها، مراحل و تولید هر کوپ"){blocksPage()}
@@ -72,12 +72,15 @@ class MainActivity : Activity() {
             code=it.getString(0)?: ""; type=it.getString(1)?: ""; quarry=it.getString(2)?: ""; supplier=it.getString(3)?: ""
             status=it.getString(4)?: ""; weight=it.getDouble(5); purchase=it.getLong(6); transport=it.getLong(7)
         }
-        val expenses=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE blockId=?",arrayOf(id.toString()))
-        val area=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
+        val expenses=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE blockId=? AND isOverhead=0",arrayOf(id.toString()))
+        val overhead=allocatedOverhead(id)
+        val area=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
         val n=db.scalar("SELECT COUNT(*) FROM slabs WHERE blockId=?",arrayOf(id.toString()))
+        val totalCost=purchase+transport+expenses+overhead
         val p=page(); p.addView(header("پرونده کوپ "+code,type+" • "+status))
-        p.addView(info("مشخصات خرید",listOf("معدن" to quarry,"فروشنده" to supplier,"وزن" to fmt(weight)+" تن","خرید" to money(purchase)+" ریال","حمل" to money(transport)+" ریال")))
-        p.addView(statRow(stat("کل هزینه",money(purchase+transport+expenses),"ریال"),stat("تولید",fmt(area.toDouble())+" م²",n.toString()+" اسلب")))
+        p.addView(info("مشخصات خرید",listOf("معدن" to quarry,"فروشنده" to supplier,"وزن" to fmt(weight)+" تن","خرید" to money(purchase)+" ریال","حمل" to money(transport)+" ریال","هزینه مستقیم" to money(expenses)+" ریال","سهم هزینه عمومی" to money(overhead)+" ریال")))
+        p.addView(statRow(stat("کل هزینه",money(totalCost),"ریال"),stat("تولید",fmt(area)+" م²",n.toString()+" اسلب")))
+        p.addView(info("بهای تمام‌شده کوپ",listOf("کل هزینه تخصیص‌یافته" to money(totalCost)+" ریال","هزینه هر مترمربع" to if(area>0) money((totalCost/area).toLong())+" ریال" else "پس از ثبت تولید")))
         p.addView(section("عملیات پرونده","هر ثبت به همین کوپ متصل می‌شود"))
         action(p,"＋ ثبت هزینه / مرحله فرآوری","برش، رزین، توری، ساب، پولیش و غیره"){expenseForm(id,false)}
         action(p,"▦ ثبت اسلب تولیدشده","ابعاد، ضخامت، درجه کیفیت و متراژ خودکار"){slabForm(id)}
@@ -148,22 +151,60 @@ class MainActivity : Activity() {
         val purchase=db.scalar("SELECT COALESCE(SUM(purchaseCost+transportCost),0) FROM blocks")
         val expense=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")
         val cost=purchase+expense
-        val production=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE grade NOT LIKE '%ضایعات%'")
-        val sold=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM sales")
+        val production=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE grade NOT LIKE '%ضایعات%'")
+        val sold=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM sales")
         val revenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales")
         p.addView(info("خلاصه هزینه و تولید",listOf(
             "تعداد پرونده کوپ" to db.scalar("SELECT COUNT(*) FROM blocks").toString(),
             "خرید و حمل" to money(purchase)+" ریال",
             "هزینه‌های فرآوری و عمومی" to money(expense)+" ریال",
             "کل هزینه ثبت‌شده" to money(cost)+" ریال",
-            "متراژ تولید سالم" to fmt(production.toDouble())+" مترمربع",
-            "متراژ فروخته‌شده" to fmt(sold.toDouble())+" مترمربع",
+            "متراژ تولید سالم" to fmt(production)+" مترمربع",
+            "متراژ فروخته‌شده" to fmt(sold)+" مترمربع",
             "درآمد فروش" to money(revenue)+" ریال",
-            "میانگین هزینه / متر تولید" to if(production>0) money(cost/production)+" ریال" else "—",
-            "سود ناخالص تخمینی" to money(revenue-(if(production>0) cost*sold/production else 0))+" ریال"
+            "میانگین هزینه / متر تولید" to if(production>0) money((cost/production).toLong())+" ریال" else "—",
+            "سود ناخالص تخمینی" to money(revenue-(if(production>0) (cost*sold/production).toLong() else 0L))+" ریال"
         )))
-        p.addView(note("این جمع‌بندی اولیه است. تخصیص دقیق هزینه‌های عمومی به هر کوپ و محاسبه بهای تمام‌شده هر اسلب در موتور بهای تمام‌شده تکمیل خواهد شد."))
+        p.addView(section("بهای تمام‌شده به تفکیک کوپ","هزینه خرید، حمل، مستقیم و سهم هزینه عمومی"))
+        db.rows("SELECT id,code,purchaseCost,transportCost,weight FROM blocks ORDER BY id DESC") { c ->
+            val id=c.getLong(0); val code=c.getString(1)?: ""
+            val base=c.getLong(2)+c.getLong(3)
+            val direct=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE blockId=? AND isOverhead=0",arrayOf(id.toString()))
+            val overheadShare=allocatedOverhead(id)
+            val blockArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
+            val totalBlock=base+direct+overheadShare
+            action(p,"کوپ "+code,"هزینه کل: "+money(totalBlock)+" ریال • تولید: "+fmt(blockArea)+" م² • هر متر: "+if(blockArea>0) money((totalBlock/blockArea).toLong())+" ریال" else "تولید ثبت نشده") { blockDetail(id) }
+        }
+        p.addView(note("هزینه‌های عمومی بر اساس روش تخصیص ثبت‌شده سرشکن می‌شوند: وزن کوپ، متراژ تولید یا سهم مساوی. برای تخصیص متراژی، بهتر است ابتدا متراژ تولید کوپ‌ها ثبت شود."))
         setContentView(navigation(p,"گزارش"))
+    }
+
+    private fun allocatedOverhead(blockId:Long):Long {
+        var blockWeight=0.0
+        var blockArea=0.0
+        db.rows("SELECT weight FROM blocks WHERE id=?",arrayOf(blockId.toString())) { blockWeight=it.getDouble(0) }
+        blockArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+        var share=0L
+        db.rows("SELECT amount,allocation FROM expenses WHERE isOverhead=1") { c ->
+            val amount=c.getLong(0)
+            val method=(c.getString(1) ?: "").trim()
+            val ratio=when {
+                method.contains("وزن") -> {
+                    val total=db.decimalScalar("SELECT COALESCE(SUM(weight),0) FROM blocks")
+                    if(total>0) blockWeight/total else 0.0
+                }
+                method.contains("متراژ") -> {
+                    val total=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs")
+                    if(total>0) blockArea/total else 0.0
+                }
+                else -> {
+                    val total=db.scalar("SELECT COUNT(*) FROM blocks")
+                    if(total>0) 1.0/total.toDouble() else 0.0
+                }
+            }
+            share += (amount*ratio).toLong()
+        }
+        return share
     }
 
     private fun blockForm() {
