@@ -22,6 +22,7 @@ class MainActivity : Activity() {
     private val muted = Color.rgb(105,123,137)
     private val white = Color.WHITE
     private val containers = HashMap<Int,LinearLayout>()
+    private var validationFailed=false
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -261,7 +262,7 @@ class MainActivity : Activity() {
         val f=fields(listOf("کد کوپ (الزامی)","نوع سنگ","نام معدن","فروشنده","تاریخ خرید","وزن (تن)","طول (سانتی‌متر)","عرض (سانتی‌متر)","ارتفاع (سانتی‌متر)","قیمت خرید (ریال)","هزینه حمل (ریال)","توضیحات"))
         formDialog("ایجاد پرونده کوپ",f) {
             val code=f[0].text.toString().trim()
-            if(code.isBlank()) { toast("کد کوپ الزامی است"); return@formDialog }
+            if(code.isBlank()) { toast("کد کوپ الزامی است"); validationFailed=true; return@formDialog }
             val v=ContentValues().apply {
                 put("code",code); put("stoneType",f[1].text.toString()); put("quarry",f[2].text.toString()); put("supplier",f[3].text.toString())
                 put("purchaseDate",f[4].text.toString()); put("weight",number(f[5].text.toString()))
@@ -277,7 +278,7 @@ class MainActivity : Activity() {
         val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ","روش تخصیص هزینه عمومی","توضیحات"))
         f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ"
         formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه فرآوری",f) {
-            if(f[0].text.isBlank()) { toast("عنوان هزینه را وارد کنید"); return@formDialog }
+            if(f[0].text.isBlank()) { toast("عنوان هزینه را وارد کنید"); validationFailed=true; return@formDialog }
             val v=ContentValues().apply {
                 if(blockId!=null) put("blockId",blockId)
                 put("title",f[0].text.toString()); put("category",f[1].text.toString()); put("amount",longNum(f[2].text.toString()))
@@ -293,7 +294,7 @@ class MainActivity : Activity() {
         val f=fields(listOf("کد اسلب","طول (سانتی‌متر)","عرض (سانتی‌متر)","ضخامت (میلی‌متر)","درجه کیفیت","توضیحات"))
         formDialog("ثبت اسلب تولیدشده",f) {
             val l=number(f[1].text.toString()); val w=number(f[2].text.toString())
-            if(l<=0 || w<=0) { toast("طول و عرض باید بیشتر از صفر باشند"); return@formDialog }
+            if(l<=0 || w<=0) { toast("طول و عرض باید بیشتر از صفر باشند"); validationFailed=true; return@formDialog }
             val area=l*w/10000.0
             val v=ContentValues().apply {
                 put("blockId",blockId); put("slabCode",f[0].text.toString()); put("lengthCm",l); put("widthCm",w)
@@ -307,7 +308,7 @@ class MainActivity : Activity() {
     private fun stageForm() {
         val f=fields(listOf("نام مرحله","واحد محاسبه","نرخ پایه (ریال)","ترتیب نمایش"))
         formDialog("تعریف مرحله فرآوری",f) {
-            if(f[0].text.isBlank()) { toast("نام مرحله را وارد کنید"); return@formDialog }
+            if(f[0].text.isBlank()) { toast("نام مرحله را وارد کنید"); validationFailed=true; return@formDialog }
             val v=ContentValues().apply { put("name",f[0].text.toString()); put("unit",f[1].text.toString().ifBlank{"مبلغ ثابت"}); put("defaultRate",longNum(f[2].text.toString())); put("sortOrder",number(f[3].text.toString()).toInt()) }
             db.insert("stages",v); stagesPage()
         }
@@ -337,7 +338,7 @@ class MainActivity : Activity() {
         f[0].setText(fmt(available))
         formDialog("ثبت فروش اسلب",f) {
             val a=number(f[0].text.toString()); val price=longNum(f[1].text.toString())
-            if(a<=0 || a>available) { toast("متراژ فروش نامعتبر است"); return@formDialog }
+            if(a<=0 || a>available) { toast("متراژ فروش نامعتبر است"); validationFailed=true; return@formDialog }
             val total=(a*price).toLong()
             val v=ContentValues().apply { put("blockId",blockId); put("saleDate",f[3].text.toString()); put("area",a); put("unitPrice",price); put("total",total); put("customer",f[2].text.toString()); put("notes",f[4].text.toString()) }
             db.insert("sales",v)
@@ -366,7 +367,7 @@ class MainActivity : Activity() {
         val box=containers.remove(fields.hashCode())?:LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}.also{b->fields.forEach{b.addView(it)}}
         val scroll=ScrollView(this).apply{addView(box)}
         val d=AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("ذخیره",null).setNegativeButton("انصراف",null).create()
-        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { save(); d.dismiss() } }
+        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { validationFailed=false; save(); if(!validationFailed) d.dismiss() } }
         d.show()
     }
 
