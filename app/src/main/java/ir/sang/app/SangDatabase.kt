@@ -54,6 +54,9 @@ class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null
     fun scalar(sql: String, args: Array<String> = emptyArray()): Long {
         readableDatabase.rawQuery(sql, args).use { c -> return if (c.moveToFirst()) c.getLong(0) else 0L }
     }
+    fun decimalScalar(sql: String, args: Array<String> = emptyArray()): Double {
+        readableDatabase.rawQuery(sql, args).use { c -> return if (c.moveToFirst()) c.getDouble(0) else 0.0 }
+    }
     fun update(table: String, values: ContentValues, where: String, args: Array<String>): Int =
         writableDatabase.update(table, values, where, args)
 }
