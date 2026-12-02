@@ -277,6 +277,19 @@ class MainActivity : Activity() {
     private fun expenseForm(blockId:Long?,overhead:Boolean) {
         val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ","روش تخصیص هزینه عمومی","توضیحات"))
         f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ"
+        val stageNames=mutableListOf<String>()
+        db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder") { stageNames.add(it.getString(0) ?: "") }
+        f[1].setOnClickListener {
+            if(stageNames.isNotEmpty()) AlertDialog.Builder(this).setTitle("انتخاب مرحله فرآوری")
+                .setItems(stageNames.toTypedArray()) { _, index ->
+                    val chosen=stageNames[index]
+                    f[1].setText(chosen)
+                    db.rows("SELECT unit,defaultRate FROM stages WHERE name=? LIMIT 1",arrayOf(chosen)) { c ->
+                        f[4].setText(c.getString(0) ?: "")
+                        if(f[2].text.isBlank()) f[2].setText(c.getLong(1).toString())
+                    }
+                }.show()
+        }
         formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه فرآوری",f) {
             if(f[0].text.isBlank()) { toast("عنوان هزینه را وارد کنید"); validationFailed=true; return@formDialog }
             val v=ContentValues().apply {
