@@ -9,6 +9,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import android.text.Editable
+import android.text.TextWatcher
 import android.content.ContentValues
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -274,7 +276,7 @@ class MainActivity : Activity() {
     }
 
     private fun blockForm() {
-        val f=fields(listOf("کد کوپ (الزامی)","نوع سنگ","نام معدن","فروشنده","تاریخ خرید","وزن (تن)","طول (سانتی‌متر)","عرض (سانتی‌متر)","ارتفاع (سانتی‌متر)","قیمت خرید (ریال)","هزینه حمل (ریال)","توضیحات"))
+        val f=fields(listOf("کد کوپ (الزامی)","نوع سنگ","نام معدن","فروشنده","تاریخ خرید شمسی (۱۴۰۵/۰۹/۱۲)","وزن (تن)","طول (سانتی‌متر)","عرض (سانتی‌متر)","ارتفاع (سانتی‌متر)","قیمت خرید (ریال)","هزینه حمل (ریال)","توضیحات"))
         formDialog("ایجاد پرونده کوپ",f) {
             val code=f[0].text.toString().trim()
             if(code.isBlank()) { toast("کد کوپ الزامی است"); validationFailed=true; return@formDialog }
@@ -290,7 +292,7 @@ class MainActivity : Activity() {
     }
 
     private fun expenseForm(blockId:Long?,overhead:Boolean) {
-        val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ","روش تخصیص هزینه عمومی","توضیحات"))
+        val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ شمسی (۱۴۰۵/۰۹/۱۲)","روش تخصیص هزینه عمومی","توضیحات"))
         f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ"
         val stageNames=mutableListOf<String>()
         db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder") { stageNames.add(it.getString(0) ?: "") }
@@ -362,7 +364,7 @@ class MainActivity : Activity() {
     private fun saleForm(slabId:Long,available:Double) {
         var blockId=0L
         db.rows("SELECT blockId FROM slabs WHERE id=?",arrayOf(slabId.toString())){blockId=it.getLong(0)}
-        val f=fields(listOf("متراژ فروش (مترمربع)","قیمت هر متر (ریال)","نام مشتری","تاریخ فروش","توضیحات"))
+        val f=fields(listOf("متراژ فروش (مترمربع)","قیمت هر متر (ریال)","نام مشتری","تاریخ فروش شمسی (۱۴۰۵/۰۹/۱۲)","توضیحات"))
         f[0].setText(fmt(available))
         formDialog("ثبت فروش اسلب",f) {
             val a=number(f[0].text.toString()); val price=longNum(f[1].text.toString())
@@ -384,6 +386,41 @@ class MainActivity : Activity() {
                 setSingleLine(true); layoutDirection=View.LAYOUT_DIRECTION_RTL; setPadding(dp(12),dp(8),dp(12),dp(8))
                 background=android.graphics.drawable.GradientDrawable().apply{setColor(Color.rgb(246,248,250));cornerRadius=dp(10).toFloat();setStroke(dp(1),Color.rgb(224,231,236))}
             }
+            if(name.contains("تاریخ")) {
+                e.inputType=android.text.InputType.TYPE_CLASS_TEXT
+                e.setOnClickListener { showJalaliDatePicker(e) }
+                e.setOnFocusChangeListener { _,focused -> if(focused && e.text.isNullOrBlank()) showJalaliDatePicker(e) }
+                e.addTextChangedListener(object:TextWatcher {
+                    private var editing=false
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {}
+                    override fun afterTextChanged(value:Editable?) {
+                        if(editing) return
+                        val digits=value.toString().digits().filter{it.isDigit()}.take(8)
+                        val formatted=when { digits.length<=4 -> digits; digits.length<=6 -> digits.substring(0,4)+"/"+digits.substring(4); else -> digits.substring(0,4)+"/"+digits.substring(4,6)+"/"+digits.substring(6) }
+                        if(formatted!=value.toString()) { editing=true; e.setText(formatted); e.setSelection(formatted.length); editing=false }
+                    }
+                })
+            } else if(name.contains("ریال") || name.contains("مبلغ") || name.contains("قیمت") || name.contains("هزینه") || name.contains("نرخ")) {
+                e.inputType=android.text.InputType.TYPE_CLASS_NUMBER
+                e.addTextChangedListener(object:TextWatcher {
+                    private var editing=false
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {}
+                    override fun afterTextChanged(value:Editable?) {
+                        if(editing) return
+                        val raw=value.toString().digits().filter{it.isDigit()}
+                        val formatted=raw.toLongOrNull()?.let{money(it)} ?: raw
+                        if(formatted!=value.toString()) {
+                            val digitsBefore=value.toString().take(e.selectionStart.coerceAtLeast(0)).count{it.isDigit()}
+                            editing=true; e.setText(formatted)
+                            var cursor=0; var seen=0
+                            while(cursor<formatted.length && seen<digitsBefore) { if(formatted[cursor].isDigit()) seen++; cursor++ }
+                            e.setSelection(cursor.coerceIn(0,formatted.length)); editing=false
+                        }
+                    }
+                })
+            }
             box.addView(e,LinearLayout.LayoutParams(-1,dp(50)).apply{bottomMargin=dp(7)})
             e
         }
@@ -397,6 +434,47 @@ class MainActivity : Activity() {
         val d=AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("ذخیره",null).setNegativeButton("انصراف",null).create()
         d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { validationFailed=false; save(); if(!validationFailed) d.dismiss() } }
         d.show()
+    }
+
+    private fun showJalaliDatePicker(target:EditText) {
+        val now=gregorianToJalali(java.util.Calendar.getInstance())
+        val parts=target.text.toString().split("/")
+        val y=parts.getOrNull(0)?.toIntOrNull() ?: now[0]
+        val m=parts.getOrNull(1)?.toIntOrNull() ?: now[1]
+        val d=parts.getOrNull(2)?.toIntOrNull() ?: now[2]
+        val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;layoutDirection=View.LAYOUT_DIRECTION_LTR;setPadding(dp(12),dp(12),dp(12),dp(12))}
+        val year=NumberPicker(this).apply{minValue=1300;maxValue=1500;value=y.coerceIn(1300,1500);wrapSelectorWheel=false}
+        val month=NumberPicker(this).apply{minValue=1;maxValue=12;value=m.coerceIn(1,12);wrapSelectorWheel=false}
+        val day=NumberPicker(this).apply{minValue=1;maxValue=jalaliMonthDays(year.value,month.value);value=d.coerceIn(1,maxValue);wrapSelectorWheel=false}
+        month.setOnValueChangedListener{_,_,v->day.maxValue=jalaliMonthDays(year.value,v);if(day.value>day.maxValue)day.value=day.maxValue}
+        year.setOnValueChangedListener{_,_,v->day.maxValue=jalaliMonthDays(v,month.value);if(day.value>day.maxValue)day.value=day.maxValue}
+        row.addView(year,LinearLayout.LayoutParams(0,dp(145),1f));row.addView(month,LinearLayout.LayoutParams(0,dp(145),1f));row.addView(day,LinearLayout.LayoutParams(0,dp(145),1f))
+        AlertDialog.Builder(this).setTitle("انتخاب تاریخ شمسی").setView(row)
+            .setPositiveButton("تأیید"){_,_->target.setText("%04d/%02d/%02d".format(Locale.US,year.value,month.value,day.value))}
+            .setNegativeButton("انصراف",null).show()
+    }
+    private fun jalaliMonthDays(year:Int,month:Int)=when{month in 1..6->31;month in 7..11->30;isJalaliLeap(year)->30;else->29}
+    private fun isJalaliLeap(year:Int):Boolean {
+        val breaks=intArrayOf(-61,9,38,199,426,686,756,818,1111,1181,1210,1635,2060,2097,2192,2262,2324,2394,2456,3178)
+        if(year<breaks.first()||year>=breaks.last())return false
+        var jp=breaks[0];var jump=0
+        for(i in 1 until breaks.size){val jm=breaks[i];jump=jm-jp;if(year<jm)break;jp=jm}
+        var n=year-jp
+        if(jump-n<6)n=n-jump+((jump+4)/33)*33
+        var leap=((n+1)%33-1)%4
+        if(leap==-1)leap=4
+        return leap==0
+    }
+    private fun gregorianToJalali(cal:java.util.Calendar):IntArray {
+        val gy=cal.get(java.util.Calendar.YEAR);val gm=cal.get(java.util.Calendar.MONTH)+1;val gd=cal.get(java.util.Calendar.DAY_OF_MONTH)
+        val gdm=intArrayOf(0,31,if(java.util.GregorianCalendar().isLeapYear(gy))29 else 28,31,30,31,30,31,31,30,31,30,31)
+        var days=355666+365*gy+(gy+3)/4-(gy+99)/100+(gy+399)/400+gd
+        for(i in 0 until gm-1)days+=gdm[i+1]
+        var jy=-1595+33*(days/12053);days%=12053;jy+=4*(days/1461);days%=1461
+        if(days>365){jy+=(days-1)/365;days=(days-1)%365}
+        val jm=if(days<186)1+days/31 else 7+(days-186)/30
+        val jd=1+(if(days<186)days%31 else (days-186)%30)
+        return intArrayOf(jy,jm,jd)
     }
 
     private fun page()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg);layoutDirection=View.LAYOUT_DIRECTION_RTL;setPadding(dp(16),dp(14),dp(16),dp(18))}
