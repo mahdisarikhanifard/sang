@@ -329,9 +329,9 @@ class MainActivity : Activity() {
             val rate=longNum(f[1].text.toString())
             if(overhead) { f[1].hint="مبلغ کل هزینه کارخانه (ریال)"; preview.text="هزینه عمومی کارخانه؛ مبلغ طبق روش تخصیص سرشکن می‌شود." }
             else when(basis.selectedItemPosition) {
-                1 -> { f[2].hint="نرخ هر مترمربع (ریال)"; preview.text="متراژ اسلب ثبت‌شده: "+fmt(blockArea)+" م²\nمبلغ نهایی: "+money((rate*blockArea).toLong())+" ریال" }
-                2 -> { f[2].hint="نرخ هر تن وزن کوپ (ریال)"; preview.text="وزن کوپ: "+fmt(blockWeight)+" تن\nمبلغ نهایی: "+money((rate*blockWeight).toLong())+" ریال" }
-                else -> { f[2].hint="مبلغ توافقی کل کوپ (ریال)"; preview.text="مبلغ نهایی توافق‌شده: "+money(rate)+" ریال" }
+                1 -> { f[1].hint="نرخ هر مترمربع (ریال)"; preview.text="متراژ اسلب ثبت‌شده: "+fmt(blockArea)+" م²\nمبلغ نهایی: "+money((rate*blockArea).toLong())+" ریال" }
+                2 -> { f[1].hint="نرخ هر تن وزن کوپ (ریال)"; preview.text="وزن کوپ: "+fmt(blockWeight)+" تن\nمبلغ نهایی: "+money((rate*blockWeight).toLong())+" ریال" }
+                else -> { f[1].hint="مبلغ توافقی کل کوپ (ریال)"; preview.text="مبلغ نهایی توافق‌شده: "+money(rate)+" ریال" }
             }
         }
         basis.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {
@@ -346,7 +346,7 @@ class MainActivity : Activity() {
         refreshPreview()
         formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه کوپ",f) {
             if(f[0].text.isBlank()) {toast("عنوان هزینه را از فهرست انتخاب کنید؛ برای افزودن عنوان، وارد بخش عنوان هزینه‌ها شوید.");validationFailed=true;return@formDialog}
-            val rate=longNum(f[2].text.toString())
+            val rate=longNum(f[1].text.toString())
             if(rate<=0) {toast("مبلغ یا نرخ را وارد کنید");validationFailed=true;return@formDialog}
             val selection=if(overhead)0 else basis.selectedItemPosition
             val quantity=when(selection){1->blockArea;2->blockWeight;else->1.0}
