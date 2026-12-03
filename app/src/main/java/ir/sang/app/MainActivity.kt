@@ -296,9 +296,9 @@ class MainActivity : Activity() {
     }
 
     private fun expenseForm(blockId:Long?,overhead:Boolean) {
-        val f=fields(listOf("عنوان هزینه (انتخاب از فهرست)","مرحله تولید (اختیاری)","نرخ یا مبلغ (ریال)","مقدار محاسبه‌شده","واحد","تاریخ شمسی (۱۴۰۵/۰۹/۱۲)","روش تخصیص هزینه عمومی","توضیحات"))
-        f[3].visibility=View.GONE; f[4].visibility=View.GONE
-        if(overhead) f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ" else f[6].visibility=View.GONE
+        val f=fields(listOf("عنوان هزینه (انتخاب از فهرست)","نرخ یا مبلغ (ریال)","مقدار محاسبه‌شده","واحد","تاریخ شمسی (۱۴۰۵/۰۹/۱۲)","روش تخصیص هزینه عمومی","توضیحات"))
+        f[2].visibility=View.GONE; f[3].visibility=View.GONE
+        if(overhead) f[5].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ" else f[5].visibility=View.GONE
         val expenseNames=mutableListOf<String>()
         db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder,id"){expenseNames.add(it.getString(0)?: "")}
         lateinit var basis:Spinner
@@ -309,25 +309,25 @@ class MainActivity : Activity() {
             else AlertDialog.Builder(this).setTitle("انتخاب عنوان هزینه")
                 .setItems(expenseNames.toTypedArray()){_,index->
                     val chosen=expenseNames[index];f[0].setText(chosen)
-                    db.rows("SELECT defaultRate FROM stages WHERE name=? AND active=1 LIMIT 1",arrayOf(chosen)){c->if(f[2].text.isBlank())f[2].setText(c.getLong(0).toString())}
+                    db.rows("SELECT defaultRate FROM stages WHERE name=? AND active=1 LIMIT 1",arrayOf(chosen)){c->if(f[1].text.isBlank())f[1].setText(c.getLong(0).toString())}
                     if(chosen.contains("کود")&&!overhead) basis.setSelection(2)
                     refreshPreview()
                 }.show()
         }
-        val parent=f[2].parent as? ViewGroup
+        val parent=f[1].parent as? ViewGroup
         val options=if(overhead) listOf("مبلغ توافقی کل کارخانه") else listOf("مبلغ توافقی برای کل کوپ","نرخ بر اساس مترمربع اسلب","نرخ بر اساس وزن کوپ (تن)")
         basis=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options) }
-        if(parent!=null) parent.addView(basis,parent.indexOfChild(f[2]))
+        if(parent!=null) parent.addView(basis,parent.indexOfChild(f[1]))
         val preview=TextView(this).apply{textSize=13f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(8),dp(8),dp(8),dp(12))}
-        if(parent!=null) parent.addView(preview,parent.indexOfChild(f[2])+1)
+        if(parent!=null) parent.addView(preview,parent.indexOfChild(f[1])+1)
         var blockWeight=0.0; var blockArea=0.0
         if(blockId!=null) {
             db.rows("SELECT weight FROM blocks WHERE id=?",arrayOf(blockId.toString())){blockWeight=it.getDouble(0)}
             blockArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         }
         fun refreshPreview() {
-            val rate=longNum(f[2].text.toString())
-            if(overhead) { f[2].hint="مبلغ کل هزینه کارخانه (ریال)"; preview.text="هزینه عمومی کارخانه؛ مبلغ طبق روش تخصیص سرشکن می‌شود." }
+            val rate=longNum(f[1].text.toString())
+            if(overhead) { f[1].hint="مبلغ کل هزینه کارخانه (ریال)"; preview.text="هزینه عمومی کارخانه؛ مبلغ طبق روش تخصیص سرشکن می‌شود." }
             else when(basis.selectedItemPosition) {
                 1 -> { f[2].hint="نرخ هر مترمربع (ریال)"; preview.text="متراژ اسلب ثبت‌شده: "+fmt(blockArea)+" م²\nمبلغ نهایی: "+money((rate*blockArea).toLong())+" ریال" }
                 2 -> { f[2].hint="نرخ هر تن وزن کوپ (ریال)"; preview.text="وزن کوپ: "+fmt(blockWeight)+" تن\nمبلغ نهایی: "+money((rate*blockWeight).toLong())+" ریال" }
@@ -338,20 +338,11 @@ class MainActivity : Activity() {
             override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long) { refreshPreview() }
         }
-        f[2].addTextChangedListener(object:TextWatcher {
+        f[1].addTextChangedListener(object:TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { refreshPreview() }
             override fun afterTextChanged(s:Editable?) {}
         })
-        val stageNames=mutableListOf<String>()
-        db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder,id"){stageNames.add(it.getString(0)?: "")}
-        f[1].isFocusable=false
-        f[1].isClickable=true
-        f[1].setOnClickListener {
-            val choices=arrayOf("بدون انتخاب") + stageNames.toTypedArray()
-            AlertDialog.Builder(this).setTitle("مرحله تولید (اختیاری)")
-                .setItems(choices){_,index->f[1].setText(if(index==0) "" else choices[index])}.show()
-        }
         refreshPreview()
         formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه کوپ",f) {
             if(f[0].text.isBlank()) {toast("عنوان هزینه را از فهرست انتخاب کنید؛ برای افزودن عنوان، وارد بخش عنوان هزینه‌ها شوید.");validationFailed=true;return@formDialog}
@@ -365,10 +356,10 @@ class MainActivity : Activity() {
             val unit=when(selection){1->"مترمربع";2->"تن";else->"کل کوپ"}
             val v=ContentValues().apply {
                 if(blockId!=null)put("blockId",blockId)
-                put("title",f[0].text.toString().trim());put("category",f[1].text.toString().trim())
-                put("amount",total);put("quantity",quantity);put("unit",unit);put("expenseDate",f[5].text.toString())
-                put("isOverhead",if(overhead)1 else 0);put("allocation",if(overhead)f[6].text.toString() else "")
-                put("notes",f[7].text.toString())
+                put("title",f[0].text.toString().trim());put("category","")
+                put("amount",total);put("quantity",quantity);put("unit",unit);put("expenseDate",f[4].text.toString())
+                put("isOverhead",if(overhead)1 else 0);put("allocation",if(overhead)f[5].text.toString() else "")
+                put("notes",f[6].text.toString())
             }
             db.insert("expenses",v);toast("هزینه «"+f[0].text+"» ثبت شد: "+money(total)+" ریال")
             if(blockId!=null)blockDetail(blockId)else dashboard()
