@@ -40,14 +40,12 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (screenHistory.isNotEmpty()) {
-            val previous = screenHistory.removeLast()
-            val root = findViewById<ViewGroup>(android.R.id.content)
-            root.removeAllViews()
-            root.addView(previous)
-        } else {
-            super.onBackPressed()
-        }
+        if(screenHistory.isNotEmpty()) goBack() else super.onBackPressed()
+    }
+    private fun goBack() {
+        if(screenHistory.isEmpty()) return
+        val previous=screenHistory.removeLast()
+        setContentView(previous)
     }
 
     private fun dashboard() {
@@ -292,68 +290,95 @@ class MainActivity : Activity() {
     }
 
     private fun expenseForm(blockId:Long?,overhead:Boolean) {
-        val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ شمسی (۱۴۰۵/۰۹/۱۲)","روش تخصیص هزینه عمومی","توضیحات"))
-        f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ"
-        var blockWeightForFertilizer=0.0
-        if(blockId!=null) db.rows("SELECT weight FROM blocks WHERE id=?",arrayOf(blockId.toString())) { blockWeightForFertilizer=it.getDouble(0) }
-        val fertilizerInfo=TextView(this).apply{textSize=12f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(8),dp(5),dp(8),dp(10))}
-        val expenseBox=f[2].parent as? ViewGroup
-        if(expenseBox!=null) expenseBox.addView(fertilizerInfo,expenseBox.indexOfChild(f[2])+1)
-        fun refreshFertilizerPreview() {
-            val fertilizer=(f[0].text.toString()+" "+f[1].text.toString()).contains("کود")
-            if(fertilizer && blockId!=null) {
-                f[2].hint="قیمت هر تن کود (ریال)"
-                fertilizerInfo.text="وزن کوپ: "+fmt(blockWeightForFertilizer)+" تن  |  هزینه کل کود: "+money((longNum(f[2].text.toString())*blockWeightForFertilizer).toLong())+" ریال"
-            } else { f[2].hint="مبلغ کل (ریال)"; fertilizerInfo.text="" }
+        val f=fields(listOf("عنوان هزینه","مرحله / گروه","نرخ یا مبلغ (ریال)","مقدار محاسبه‌شده","واحد","تاریخ شمسی (۱۴۰۵/۰۹/۱۲)","روش تخصیص هزینه عمومی","توضیحات"))
+        f[3].visibility=View.GONE; f[4].visibility=View.GONE
+        if(overhead) f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ" else f[6].visibility=View.GONE
+        val parent=f[2].parent as? ViewGroup
+        val options=if(overhead) listOf("هزینه ثابت برای کل کارخانه") else listOf("هزینه ثابت برای کل کوپ","نرخ بر اساس مترمربع","نرخ بر اساس تن")
+        val basis=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options) }
+        if(parent!=null) parent.addView(basis,parent.indexOfChild(f[2]))
+        val preview=TextView(this).apply{textSize=13f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(8),dp(8),dp(8),dp(12))}
+        if(parent!=null) parent.addView(preview,parent.indexOfChild(f[2])+1)
+        var blockWeight=0.0; var blockArea=0.0
+        if(blockId!=null) {
+            db.rows("SELECT weight FROM blocks WHERE id=?",arrayOf(blockId.toString())){blockWeight=it.getDouble(0)}
+            blockArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         }
-        val fertilizerWatcher=object:TextWatcher {
+        fun refreshPreview() {
+            val rate=longNum(f[2].text.toString())
+            if(overhead) { f[2].hint="مبلغ کل هزینه کارخانه (ریال)"; preview.text="این مبلغ به‌عنوان هزینه عمومی ثبت و طبق روش تخصیص سرشکن می‌شود." }
+            else when(basis.selectedItemPosition) {
+                1 -> { f[2].hint="قیمت هر مترمربع (ریال)"; preview.text="متراژ ثبت‌شده این کوپ: "+fmt(blockArea)+" م²\nهزینه کل: "+money((rate*blockArea).toLong())+" ریال" }
+                2 -> { f[2].hint="قیمت هر تن (ریال)"; preview.text="وزن کوپ: "+fmt(blockWeight)+" تن\nهزینه کل: "+money((rate*blockWeight).toLong())+" ریال" }
+                else -> { f[2].hint="مبلغ ثابت کل کوپ (ریال)"; preview.text="هزینه نهایی همین کوپ: "+money(rate)+" ریال" }
+            }
+        }
+        basis.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long) { refreshPreview() }
+        }
+        f[2].addTextChangedListener(object:TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { refreshFertilizerPreview() }
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { refreshPreview() }
             override fun afterTextChanged(s:Editable?) {}
-        }
-        f[0].addTextChangedListener(fertilizerWatcher);f[1].addTextChangedListener(fertilizerWatcher);f[2].addTextChangedListener(fertilizerWatcher)
-        refreshFertilizerPreview()
+        })
         val stageNames=mutableListOf<String>()
-        db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder") { stageNames.add(it.getString(0) ?: "") }
+        db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder"){stageNames.add(it.getString(0)?: "")}
         f[1].setOnClickListener {
             if(stageNames.isNotEmpty()) AlertDialog.Builder(this).setTitle("انتخاب مرحله فرآوری")
-                .setItems(stageNames.toTypedArray()) { _, index ->
-                    val chosen=stageNames[index]
-                    f[1].setText(chosen)
-                    db.rows("SELECT unit,defaultRate FROM stages WHERE name=? LIMIT 1",arrayOf(chosen)) { c ->
-                        f[4].setText(c.getString(0) ?: "")
-                        if(f[2].text.isBlank()) f[2].setText(c.getLong(1).toString())
-                    }
+                .setItems(stageNames.toTypedArray()){_,index->
+                    val chosen=stageNames[index];f[1].setText(chosen)
+                    if(chosen.contains("کود")&&!overhead) basis.setSelection(2)
+                    db.rows("SELECT defaultRate FROM stages WHERE name=? LIMIT 1",arrayOf(chosen)){c->if(f[2].text.isBlank())f[2].setText(c.getLong(0).toString())}
+                    refreshPreview()
                 }.show()
         }
-        formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه فرآوری",f) {
-            if(f[0].text.isBlank()) { toast("عنوان هزینه را وارد کنید"); validationFailed=true; return@formDialog }
-            val isFertilizer=(f[0].text.toString()+" "+f[1].text.toString()).contains("کود") && blockId!=null
-            val finalAmount=if(isFertilizer) (longNum(f[2].text.toString())*blockWeightForFertilizer).toLong() else longNum(f[2].text.toString())
+        refreshPreview()
+        formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه کوپ / فرآوری",f) {
+            if(f[0].text.isBlank()) {toast("عنوان هزینه را وارد کنید");validationFailed=true;return@formDialog}
+            val rate=longNum(f[2].text.toString())
+            if(rate<=0) {toast("مبلغ یا نرخ را وارد کنید");validationFailed=true;return@formDialog}
+            val selection=if(overhead)0 else basis.selectedItemPosition
+            val quantity=when(selection){1->blockArea;2->blockWeight;else->1.0}
+            if(!overhead&&selection==1&&quantity<=0){toast("برای هزینه متری، ابتدا متراژ اسلب‌های تولیدشده این کوپ را ثبت کنید");validationFailed=true;return@formDialog}
+            if(!overhead&&selection==2&&quantity<=0){toast("وزن کوپ ثبت نشده است؛ ابتدا وزن کوپ را اصلاح کنید");validationFailed=true;return@formDialog}
+            val total=if(selection==0)rate else(rate*quantity).toLong()
+            val unit=when(selection){1->"مترمربع";2->"تن";else->"کل کوپ"}
             val v=ContentValues().apply {
-                if(blockId!=null) put("blockId",blockId)
-                put("title",f[0].text.toString()); put("category",f[1].text.toString()); put("amount",finalAmount)
-                put("quantity",if(isFertilizer) blockWeightForFertilizer else number(f[3].text.toString()))
-                put("unit",if(isFertilizer) "تن" else f[4].text.toString()); put("expenseDate",f[5].text.toString())
-                put("isOverhead",if(overhead) 1 else 0); put("allocation",f[6].text.toString()); put("notes",f[7].text.toString())
+                if(blockId!=null)put("blockId",blockId)
+                put("title",f[0].text.toString().trim());put("category",f[1].text.toString())
+                put("amount",total);put("quantity",quantity);put("unit",unit);put("expenseDate",f[5].text.toString())
+                put("isOverhead",if(overhead)1 else 0);put("allocation",if(overhead)f[6].text.toString() else "")
+                put("notes",f[7].text.toString())
             }
-            db.insert("expenses",v); toast("هزینه ثبت شد")
-            if(blockId!=null) blockDetail(blockId) else dashboard()
+            db.insert("expenses",v);toast("هزینه ثبت شد: "+money(total)+" ریال")
+            if(blockId!=null)blockDetail(blockId)else dashboard()
         }
     }
 
     private fun slabForm(blockId:Long) {
-        val f=fields(listOf("کد اسلب","طول (سانتی‌متر)","عرض (سانتی‌متر)","ضخامت (میلی‌متر)","درجه کیفیت","توضیحات"))
-        formDialog("ثبت اسلب تولیدشده",f) {
-            val l=number(f[1].text.toString()); val w=number(f[2].text.toString())
-            if(l<=0 || w<=0) { toast("طول و عرض باید بیشتر از صفر باشند"); validationFailed=true; return@formDialog }
+        val f=fields(listOf("کد اسلب (اختیاری؛ خودکار ساخته می‌شود)","طول اسلب (سانتی‌متر)","عرض اسلب (سانتی‌متر)","ضخامت (میلی‌متر)","درجه کیفیت","توضیحات"))
+        val preview=TextView(this).apply{textSize=15f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(10),dp(8),dp(10),dp(12));text="متراژ اسلب: ۰ مترمربع"}
+        val box=f[0].parent as? ViewGroup
+        if(box!=null)box.addView(preview,box.indexOfChild(f[1]))
+        fun updateArea(){val l=number(f[1].text.toString());val w=number(f[2].text.toString());preview.text="مساحت این اسلب: "+fmt(l*w/10000.0)+" مترمربع"}
+        val watcher=object:TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){updateArea()}
+            override fun afterTextChanged(s:Editable?){}
+        }
+        f[1].addTextChangedListener(watcher);f[2].addTextChangedListener(watcher)
+        formDialog("ثبت یک اسلب تولیدشده",f) {
+            val l=number(f[1].text.toString());val w=number(f[2].text.toString())
+            if(l<=0||w<=0){toast("طول و عرض اسلب را به سانتی‌متر وارد کنید");validationFailed=true;return@formDialog}
             val area=l*w/10000.0
+            val code=f[0].text.toString().trim().ifBlank{"SL-"+blockId+"-"+java.lang.System.currentTimeMillis()}
             val v=ContentValues().apply {
-                put("blockId",blockId); put("slabCode",f[0].text.toString()); put("lengthCm",l); put("widthCm",w)
-                put("thicknessMm",number(f[3].text.toString())); put("area",area)
-                put("grade",f[4].text.toString().ifBlank{"درجه یک"}); put("notes",f[5].text.toString())
+                put("blockId",blockId);put("slabCode",code);put("lengthCm",l);put("widthCm",w)
+                put("thicknessMm",number(f[3].text.toString()));put("area",area)
+                put("grade",f[4].text.toString().ifBlank{"درجه یک"});put("notes",f[5].text.toString())
             }
-            db.insert("slabs",v); toast("متراژ اسلب: "+fmt(area)+" مترمربع"); blockDetail(blockId)
+            db.insert("slabs",v);toast("اسلب ثبت شد؛ متراژ: "+fmt(area)+" مترمربع");blockDetail(blockId)
         }
     }
 
@@ -538,18 +563,19 @@ class MainActivity : Activity() {
     }
     private fun primary(t:String,fn:()->Unit)=Button(this).apply{text=t;isAllCaps=false;textSize=14f;setTextColor(white);backgroundTintList=android.content.res.ColorStateList.valueOf(teal);setOnClickListener{fn()};layoutParams=LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(12)}}
     private fun navigation(content:LinearLayout,selected:String):View {
-        val root = findViewById<ViewGroup>(android.R.id.content)
-        if (clearHistoryOnNextNavigation) {
-            clearHistoryOnNextNavigation = false
+        val root=findViewById<ViewGroup>(android.R.id.content)
+        if(clearHistoryOnNextNavigation) {
+            clearHistoryOnNextNavigation=false
             screenHistory.clear()
-        } else if (root.childCount > 0) {
-            val previous = root.getChildAt(0)
+        } else if(root.childCount>0) {
+            val previous=root.getChildAt(0)
+            root.removeView(previous)
             screenHistory.addLast(previous)
-            while (screenHistory.size > 30) screenHistory.removeFirst()
+            while(screenHistory.size>30)screenHistory.removeFirst()
         }
         val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
         val topBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(5),dp(12),dp(5));setBackgroundColor(white);elevation=dp(3).toFloat()}
-        val back=TextView(this).apply{text="‹";textSize=30f;gravity=Gravity.CENTER;setTextColor(teal);setPadding(dp(12),0,dp(12),0);setOnClickListener{onBackPressed()}}
+        val back=TextView(this).apply{text="‹  بازگشت";textSize=14f;gravity=Gravity.CENTER;setTextColor(teal);setPadding(dp(10),0,dp(10),0);isClickable=true;isFocusable=true;setOnClickListener{goBack()}}
         topBar.addView(back,LinearLayout.LayoutParams(dp(48),dp(48)))
         topBar.addView(label(selected,14,navy,true),LinearLayout.LayoutParams(0,-2,1f))
         outer.addView(topBar)
