@@ -61,7 +61,7 @@ class MainActivity : Activity() {
         p.addView(section("عملیات اصلی","تمام بخش‌ها به پرونده‌های واقعی متصل هستند"))
         action(p,"＋  ثبت کوپ جدید","ثبت معدن، فروشنده، وزن، ابعاد، خرید و حمل"){blockForm()}
         action(p,"▤  پرونده‌های کوپ","سوابق خرید، هزینه‌ها، مراحل و تولید هر کوپ"){blocksPage()}
-        action(p,"⚙  مراحل فرآوری و تعرفه‌ها","تعریف مراحل و واحد محاسبه هزینه‌ها"){stagesPage()}
+        action(p,"⚙  تعریف عنوان هزینه‌ها","مدیریت فهرست هزینه‌های قابل انتخاب در ثبت هزینه"){stagesPage()}
         action(p,"▦  تولید و انبار اسلب","ثبت اسلب، متراژ، ضخامت، کیفیت و فروش"){inventoryPage()}
         action(p,"▥  هزینه‌های عمومی کارخانه","ثبت هزینه مشترک و روش تخصیص"){expenseForm(null,true)}
         action(p,"▧  گزارش‌های مدیریتی","بهای تمام‌شده، راندمان، ضایعات و فروش"){reportsPage()}
@@ -302,18 +302,6 @@ class MainActivity : Activity() {
         val expenseNames=mutableListOf<String>()
         db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder,id"){expenseNames.add(it.getString(0)?: "")}
         lateinit var basis:Spinner
-        f[0].isFocusable=false
-        f[0].isClickable=true
-        f[0].setOnClickListener {
-            if(expenseNames.isEmpty()) toast("ابتدا از بخش عنوان هزینه‌ها، عنوان جدید تعریف کنید.")
-            else AlertDialog.Builder(this).setTitle("انتخاب عنوان هزینه")
-                .setItems(expenseNames.toTypedArray()){_,index->
-                    val chosen=expenseNames[index];f[0].setText(chosen)
-                    db.rows("SELECT defaultRate FROM stages WHERE name=? AND active=1 LIMIT 1",arrayOf(chosen)){c->if(f[1].text.isBlank())f[1].setText(c.getLong(0).toString())}
-                    if(chosen.contains("کود")&&!overhead) basis.setSelection(2)
-                    refreshPreview()
-                }.show()
-        }
         val parent=f[1].parent as? ViewGroup
         val options=if(overhead) listOf("مبلغ توافقی کل کارخانه") else listOf("مبلغ توافقی برای کل کوپ","نرخ بر اساس مترمربع اسلب","نرخ بر اساس وزن کوپ (تن)")
         basis=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options) }
@@ -333,6 +321,18 @@ class MainActivity : Activity() {
                 2 -> { f[1].hint="نرخ هر تن وزن کوپ (ریال)"; preview.text="وزن کوپ: "+fmt(blockWeight)+" تن\nمبلغ نهایی: "+money((rate*blockWeight).toLong())+" ریال" }
                 else -> { f[1].hint="مبلغ توافقی کل کوپ (ریال)"; preview.text="مبلغ نهایی توافق‌شده: "+money(rate)+" ریال" }
             }
+        }
+        f[0].isFocusable=false
+        f[0].isClickable=true
+        f[0].setOnClickListener {
+            if(expenseNames.isEmpty()) toast("ابتدا از بخش عنوان هزینه‌ها، عنوان جدید تعریف کنید.")
+            else AlertDialog.Builder(this).setTitle("انتخاب عنوان هزینه")
+                .setItems(expenseNames.toTypedArray()){_,index->
+                    val chosen=expenseNames[index];f[0].setText(chosen)
+                    db.rows("SELECT defaultRate FROM stages WHERE name=? AND active=1 LIMIT 1",arrayOf(chosen)){c->if(f[1].text.isBlank())f[1].setText(c.getLong(0).toString())}
+                    if(chosen.contains("کود")&&!overhead) basis.setSelection(2)
+                    refreshPreview()
+                }.show()
         }
         basis.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
