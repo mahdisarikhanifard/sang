@@ -301,6 +301,7 @@ class MainActivity : Activity() {
         if(overhead) f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ" else f[6].visibility=View.GONE
         val expenseNames=mutableListOf<String>()
         db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder,id"){expenseNames.add(it.getString(0)?: "")}
+        lateinit var basis:Spinner
         f[0].isFocusable=false
         f[0].isClickable=true
         f[0].setOnClickListener {
@@ -315,7 +316,7 @@ class MainActivity : Activity() {
         }
         val parent=f[2].parent as? ViewGroup
         val options=if(overhead) listOf("مبلغ توافقی کل کارخانه") else listOf("مبلغ توافقی برای کل کوپ","نرخ بر اساس مترمربع اسلب","نرخ بر اساس وزن کوپ (تن)")
-        val basis=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options) }
+        basis=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,options) }
         if(parent!=null) parent.addView(basis,parent.indexOfChild(f[2]))
         val preview=TextView(this).apply{textSize=13f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(8),dp(8),dp(8),dp(12))}
         if(parent!=null) parent.addView(preview,parent.indexOfChild(f[2])+1)
