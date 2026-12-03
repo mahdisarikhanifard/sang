@@ -109,8 +109,10 @@ class MainActivity : Activity() {
 
     private fun expensesPage(id:Long) {
         val p=page(); p.addView(header("هزینه‌های کوپ","ریز هزینه‌های ثبت‌شده"))
-        db.rows("SELECT title,amount,category,expenseDate FROM expenses WHERE blockId=? ORDER BY id DESC",arrayOf(id.toString())) {
-            p.addView(info(it.getString(0)?: "هزینه",listOf("مبلغ" to money(it.getLong(1))+" ریال","گروه" to (it.getString(2)?: "—"),"تاریخ" to (it.getString(3)?: "—"))))
+        db.rows("SELECT title,amount,category,expenseDate,quantity,unit FROM expenses WHERE blockId=? ORDER BY id DESC",arrayOf(id.toString())) {
+            val amount=it.getLong(1);val quantity=it.getDouble(4);val unit=it.getString(5)?: "کل کوپ"
+            val rate=if(unit=="کل کوپ"||quantity<=0) "—" else money((amount/quantity).toLong())+" ریال / "+unit
+            p.addView(info(it.getString(0)?: "هزینه",listOf("هزینه نهایی" to money(amount)+" ریال","مبنای محاسبه" to unit,"مقدار مبنا" to fmt(quantity),"نرخ واحد" to rate,"گروه" to (it.getString(2)?: "—"),"تاریخ" to (it.getString(3)?: "—"))))
         }
         p.addView(primary("＋ ثبت هزینه"){expenseForm(id,false)})
         setContentView(navigation(p,"کوپ‌ها"))
@@ -448,6 +450,8 @@ class MainActivity : Activity() {
                         if(formatted!=value.toString()) { editing=true; e.setText(formatted); e.setSelection(formatted.length); editing=false }
                     }
                 })
+            } else if(name.contains("سانتی‌متر") || name.contains("میلی‌متر") || name.contains("وزن (تن)") || name.contains("متراژ") || name.contains("مقدار")) {
+                e.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             } else if(name.contains("ریال") || name.contains("مبلغ") || name.contains("قیمت") || name.contains("هزینه") || name.contains("نرخ")) {
                 e.inputType=android.text.InputType.TYPE_CLASS_NUMBER
                 e.addTextChangedListener(object:TextWatcher {
