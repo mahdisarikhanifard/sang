@@ -471,7 +471,7 @@ class MainActivity : Activity() {
                 })
             } else if(name.contains("سانتی‌متر") || name.contains("میلی‌متر") || name.contains("وزن (تن)") || name.contains("متراژ") || name.contains("مقدار")) {
                 e.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            } else if(name.contains("ریال") || name.contains("مبلغ") || name.contains("قیمت") || name.contains("هزینه") || name.contains("نرخ")) {
+            } else if(name.contains("ریال") || name.contains("مبلغ") || name.contains("قیمت") || (name.contains("هزینه") && !name.contains("عنوان")) || name.contains("نرخ")) {
                 e.inputType=android.text.InputType.TYPE_CLASS_NUMBER
                 e.addTextChangedListener(object:TextWatcher {
                     private var editing=false
