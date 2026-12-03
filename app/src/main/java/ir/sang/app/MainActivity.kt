@@ -294,6 +294,25 @@ class MainActivity : Activity() {
     private fun expenseForm(blockId:Long?,overhead:Boolean) {
         val f=fields(listOf("عنوان هزینه","مرحله / گروه","مبلغ کل (ریال)","مقدار","واحد","تاریخ شمسی (۱۴۰۵/۰۹/۱۲)","روش تخصیص هزینه عمومی","توضیحات"))
         f[6].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ"
+        var blockWeightForFertilizer=0.0
+        if(blockId!=null) db.rows("SELECT weight FROM blocks WHERE id=?",arrayOf(blockId.toString())) { blockWeightForFertilizer=it.getDouble(0) }
+        val fertilizerInfo=TextView(this).apply{textSize=12f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(8),dp(5),dp(8),dp(10))}
+        val expenseBox=f[2].parent as? ViewGroup
+        if(expenseBox!=null) expenseBox.addView(fertilizerInfo,expenseBox.indexOfChild(f[2])+1)
+        fun refreshFertilizerPreview() {
+            val fertilizer=(f[0].text.toString()+" "+f[1].text.toString()).contains("کود")
+            if(fertilizer && blockId!=null) {
+                f[2].hint="قیمت هر تن کود (ریال)"
+                fertilizerInfo.text="وزن کوپ: "+fmt(blockWeightForFertilizer)+" تن  |  هزینه کل کود: "+money((longNum(f[2].text.toString())*blockWeightForFertilizer).toLong())+" ریال"
+            } else { f[2].hint="مبلغ کل (ریال)"; fertilizerInfo.text="" }
+        }
+        val fertilizerWatcher=object:TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { refreshFertilizerPreview() }
+            override fun afterTextChanged(s:Editable?) {}
+        }
+        f[0].addTextChangedListener(fertilizerWatcher);f[1].addTextChangedListener(fertilizerWatcher);f[2].addTextChangedListener(fertilizerWatcher)
+        refreshFertilizerPreview()
         val stageNames=mutableListOf<String>()
         db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder") { stageNames.add(it.getString(0) ?: "") }
         f[1].setOnClickListener {
@@ -309,10 +328,13 @@ class MainActivity : Activity() {
         }
         formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه فرآوری",f) {
             if(f[0].text.isBlank()) { toast("عنوان هزینه را وارد کنید"); validationFailed=true; return@formDialog }
+            val isFertilizer=(f[0].text.toString()+" "+f[1].text.toString()).contains("کود") && blockId!=null
+            val finalAmount=if(isFertilizer) (longNum(f[2].text.toString())*blockWeightForFertilizer).toLong() else longNum(f[2].text.toString())
             val v=ContentValues().apply {
                 if(blockId!=null) put("blockId",blockId)
-                put("title",f[0].text.toString()); put("category",f[1].text.toString()); put("amount",longNum(f[2].text.toString()))
-                put("quantity",number(f[3].text.toString())); put("unit",f[4].text.toString()); put("expenseDate",f[5].text.toString())
+                put("title",f[0].text.toString()); put("category",f[1].text.toString()); put("amount",finalAmount)
+                put("quantity",if(isFertilizer) blockWeightForFertilizer else number(f[3].text.toString()))
+                put("unit",if(isFertilizer) "تن" else f[4].text.toString()); put("expenseDate",f[5].text.toString())
                 put("isOverhead",if(overhead) 1 else 0); put("allocation",f[6].text.toString()); put("notes",f[7].text.toString())
             }
             db.insert("expenses",v); toast("هزینه ثبت شد")
