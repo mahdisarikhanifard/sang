@@ -3,6 +3,9 @@ package ir.sang.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.os.Build
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.graphics.Typeface
 import android.graphics.Color
 import android.view.Gravity
@@ -28,6 +31,7 @@ class MainActivity : Activity() {
     private var validationFailed=false
     private val screenHistory = java.util.ArrayDeque<View>()
     private var clearHistoryOnNextNavigation = false
+    private val systemBackCallback = OnBackInvokedCallback { handleBackPress() }
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,12 +39,16 @@ class MainActivity : Activity() {
         window.statusBarColor=navy
         window.navigationBarColor=navy
         window.decorView.layoutDirection=View.LAYOUT_DIRECTION_RTL
+        if(Build.VERSION.SDK_INT>=33) window.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,systemBackCallback)
         dashboard()
     }
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if(screenHistory.isNotEmpty()) goBack() else super.onBackPressed()
+        if(Build.VERSION.SDK_INT<33) handleBackPress() else super.onBackPressed()
+    }
+    private fun handleBackPress() {
+        if(screenHistory.isNotEmpty()) goBack() else finish()
     }
     private fun goBack() {
         if(screenHistory.isEmpty()) return
@@ -62,7 +70,8 @@ class MainActivity : Activity() {
         action(p,"＋  ثبت کوپ جدید","ثبت معدن، فروشنده، وزن، ابعاد، خرید و حمل"){blockForm()}
         action(p,"▤  پرونده‌های کوپ","سوابق خرید، هزینه‌ها، مراحل و تولید هر کوپ"){blocksPage()}
         action(p,"⚙  تعریف عنوان هزینه‌ها","مدیریت فهرست هزینه‌های قابل انتخاب در ثبت هزینه"){stagesPage()}
-        action(p,"▦  تولید و انبار اسلب","ثبت اسلب، متراژ، ضخامت، کیفیت و فروش"){inventoryPage()}
+        action(p,"▦  تولید و انبار اسلب","ثبت اسلب، متراژ، ضخامت و کیفیت"){inventoryPage()}
+        action(p,"▣  فروش اسلب‌ها","ثبت اسلب، فروش جدید و جست‌وجوی سوابق فروش"){salesPage()}
         action(p,"▥  هزینه‌های عمومی کارخانه","ثبت هزینه مشترک و روش تخصیص"){expenseForm(null,true)}
         action(p,"▧  گزارش‌های مدیریتی","بهای تمام‌شده، راندمان، ضایعات و فروش"){reportsPage()}
         action(p,"☷  پشتیبان‌گیری و بازیابی","خروجی گرفتن از اطلاعات یا بازیابی فایل پشتیبان"){backupMenu()}
@@ -187,6 +196,92 @@ class MainActivity : Activity() {
         p.addView(note("هر ردیف نماینده یک گروه اسلب هم‌اندازه است و تعداد و متراژ کل آن نمایش داده می‌شود."))
         setContentView(navigation(p,"انبار"))
     }
+    private fun salesPage() {
+        val p=page()
+        p.addView(header("فروش اسلب","ثبت اسلب تولیدشده، فروش و جست‌وجوی سوابق"))
+        val totalSales=db.scalar("SELECT COUNT(*) FROM sales")
+        val soldArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM sales")
+        val revenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales")
+        val soldCount=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM sales")
+        p.addView(statRow(stat("تعداد فاکتور",totalSales.toString(),"ثبت فروش"),stat("متراژ فروخته‌شده",fmt(soldArea)+" م²","مترمربع")))
+        p.addView(statRow(stat("تعداد اسلب فروخته‌شده",soldCount.toString(),"ثبت‌های جدید"),stat("مبلغ کل فروش",money(revenue),"ریال")))
+        p.addView(primary("＋ ثبت اسلب تولیدشده"){registerSlabFromSales()})
+        p.addView(primary("＋ ثبت فروش جدید"){chooseSlabForSale()})
+        p.addView(section("جست‌وجو و گزارش فروش","فیلتر بر اساس کد اسلب، کد کوپ، مشتری و تاریخ"))
+        val f=fields(listOf("کد اسلب","کد کوپ","نام مشتری","تاریخ فروش (۱۴۰۵/۰۹/۱۲)"))
+        val filterBox=f[0].parent as? ViewGroup
+        if(filterBox!=null)p.addView(filterBox)
+        val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        fun runSearch(){
+            results.removeAllViews()
+            val args=arrayOf("%"+f[0].text.toString().trim()+"%","%"+f[1].text.toString().trim()+"%","%"+f[2].text.toString().trim()+"%","%"+f[3].text.toString().trim()+"%")
+            var found=0
+            db.rows("""SELECT s.id,s.saleDate,s.area,s.unitPrice,s.total,s.customer,s.notes,s.quantity,
+                COALESCE(sl.slabCode,'ثبت قدیمی'),COALESCE(b.code,'')
+                FROM sales s LEFT JOIN slabs sl ON sl.id=s.slabId LEFT JOIN blocks b ON b.id=s.blockId
+                WHERE COALESCE(sl.slabCode,'') LIKE ? AND COALESCE(b.code,'') LIKE ?
+                AND COALESCE(s.customer,'') LIKE ? AND COALESCE(s.saleDate,'') LIKE ?
+                ORDER BY s.id DESC""",args){
+                found++
+                val date=it.getString(1)?: "—";val area=it.getDouble(2)
+                val price=it.getLong(3);val total=it.getLong(4);val customer=it.getString(5)?: "—"
+                val notes=it.getString(6)?: "";val qty=it.getInt(7)
+                val slab=it.getString(8)?: "اسلب";val block=it.getString(9)?: ""
+                action(results,"فروش "+slab,money(total)+" ریال • "+fmt(area)+" مترمربع • "+qty+" اسلب",
+                    "کوپ "+block+" • مشتری: "+customer+" • تاریخ: "+date+" • نرخ هر متر: "+money(price)+" ریال"){
+                    AlertDialog.Builder(this).setTitle("جزئیات فروش "+slab)
+                        .setMessage("کد کوپ: "+block+"\nتعداد اسلب: "+qty+"\nمتراژ فروش: "+fmt(area)+" مترمربع\nقیمت هر مترمربع: "+money(price)+" ریال\nمبلغ کل: "+money(total)+" ریال\nمشتری: "+customer+"\nتاریخ: "+date+"\nتوضیحات: "+notes)
+                        .setPositiveButton("بستن",null).show()
+                }
+            }
+            if(found==0)results.addView(empty("فروشی پیدا نشد","فیلترها را تغییر دهید یا فروش جدید ثبت کنید."))
+        }
+        p.addView(primary("جست‌وجو / اعمال فیلتر"){runSearch()})
+        p.addView(primary("پاک کردن فیلترها"){f.forEach{it.setText("")};runSearch()})
+        p.addView(results)
+        runSearch()
+        setContentView(navigation(p,"فروش"))
+    }
+
+    private fun registerSlabFromSales() {
+        val ids=mutableListOf<Long>()
+        val labels=mutableListOf<String>()
+        db.rows("SELECT id,code,stoneType FROM blocks ORDER BY id DESC"){
+            ids.add(it.getLong(0));labels.add((it.getString(1)?: "")+" • "+(it.getString(2)?: "سنگ"))
+        }
+        if(ids.isEmpty()){
+            AlertDialog.Builder(this).setTitle("ثبت اسلب").setMessage("ابتدا یک پرونده کوپ ثبت کنید تا اسلب به آن متصل شود.")
+                .setPositiveButton("ثبت کوپ"){_,_->blockForm()}.setNegativeButton("بستن",null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("انتخاب کوپ برای ثبت اسلب")
+            .setItems(labels.toTypedArray()){_,which->slabForm(ids[which],true)}.setNegativeButton("انصراف",null).show()
+    }
+
+    private fun chooseSlabForSale() {
+        val ids=mutableListOf<Long>();val labels=mutableListOf<String>()
+        db.rows("""SELECT s.id,s.slabCode,s.availableQuantity,s.area,b.code
+            FROM slabs s JOIN blocks b ON b.id=s.blockId
+            WHERE s.status='موجود' AND s.availableQuantity>0 ORDER BY s.id DESC"""){
+            ids.add(it.getLong(0))
+            labels.add((it.getString(1)?: "اسلب")+" • کوپ "+(it.getString(4)?: "")+
+                " • موجود: "+it.getInt(2)+" عدد • "+fmt(it.getDouble(3)*it.getInt(2))+" مترمربع")
+        }
+        if(ids.isEmpty()){
+            AlertDialog.Builder(this).setTitle("ثبت فروش").setMessage("در حال حاضر اسلب قابل فروش در انبار وجود ندارد.")
+                .setPositiveButton("ثبت اسلب"){_,_->registerSlabFromSales()}.setNegativeButton("بستن",null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("انتخاب گروه اسلب برای فروش")
+            .setItems(labels.toTypedArray()){_,which->
+                var area=0.0;var qty=0
+                db.rows("SELECT area,availableQuantity FROM slabs WHERE id=?",arrayOf(ids[which].toString())){
+                    area=it.getDouble(0);qty=it.getInt(1)
+                }
+                saleForm(ids[which],area,qty)
+            }.setNegativeButton("انصراف",null).show()
+    }
+
     private fun slabsPage(blockId:Long) {
         val p=page()
         val produced=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
@@ -401,7 +496,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun slabForm(blockId:Long) {
+    private fun slabForm(blockId:Long,returnToSales:Boolean=false) {
         val f=fields(listOf("کد / نام گروه اسلب (اختیاری)","طول هر اسلب (متر)","عرض هر اسلب (متر)","ضخامت (متر)","درجه کیفیت","تعداد اسلب تولیدشده","توضیحات"))
         val oldArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         val oldCount=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
@@ -426,7 +521,7 @@ class MainActivity : Activity() {
             db.insert("slabs",v)
             val totalCount=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
             val totalArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
-            toast("گروه ثبت شد؛ تعداد کل: "+totalCount+" • متراژ کل: "+fmt(totalArea)+" مترمربع");blockDetail(blockId)
+            toast("گروه ثبت شد؛ تعداد کل: "+totalCount+" • متراژ کل: "+fmt(totalArea)+" مترمربع");if(returnToSales)salesPage()else blockDetail(blockId)
         }
     }
     private fun stageForm() {
@@ -461,12 +556,12 @@ class MainActivity : Activity() {
             val qty=number(f[0].text.toString()).toInt();val price=longNum(f[1].text.toString())
             if(qty<=0||qty>availableCount){toast("تعداد فروش باید بین ۱ تا "+availableCount+" باشد");validationFailed=true;return@formDialog}
             val soldArea=unitArea*qty;val total=(soldArea*price).toLong()
-            val v=ContentValues().apply{put("blockId",blockId);put("saleDate",f[3].text.toString());put("area",soldArea);put("unitPrice",price);put("total",total);put("customer",f[2].text.toString());put("notes",f[4].text.toString())}
+            val v=ContentValues().apply{put("slabId",slabId);put("blockId",blockId);put("saleDate",f[3].text.toString());put("area",soldArea);put("quantity",qty);put("unitPrice",price);put("total",total);put("customer",f[2].text.toString());put("notes",f[4].text.toString())}
             db.insert("sales",v)
             val remain=availableCount-qty
             val changes=ContentValues().apply{put("availableQuantity",remain);if(remain==0)put("status","فروخته‌شده")}
             db.update("slabs",changes,"id=?",arrayOf(slabId.toString()))
-            toast("فروش "+qty+" اسلب ("+fmt(soldArea)+" مترمربع) ثبت شد: "+money(total)+" ریال");inventoryPage()
+            toast("فروش "+qty+" اسلب ("+fmt(soldArea)+" مترمربع) ثبت شد: "+money(total)+" ریال");salesPage()
         }
     }
     private fun fields(names:List<String>):List<EditText> {
@@ -622,13 +717,13 @@ class MainActivity : Activity() {
         val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
         val topBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(5),dp(12),dp(5));setBackgroundColor(white);elevation=dp(3).toFloat()}
         val back=TextView(this).apply{text="‹  بازگشت";textSize=14f;gravity=Gravity.CENTER;setTextColor(teal);setPadding(dp(10),0,dp(10),0);isClickable=true;isFocusable=true;setOnClickListener{goBack()}}
-        topBar.addView(back,LinearLayout.LayoutParams(dp(48),dp(48)))
+        back.background=rounded(Color.rgb(232,244,241),12);back.minWidth=dp(94);back.minimumWidth=dp(94);topBar.addView(back,LinearLayout.LayoutParams(-2,dp(44)))
         topBar.addView(label(selected,14,navy,true),LinearLayout.LayoutParams(0,-2,1f))
         outer.addView(topBar)
         outer.addView(ScrollView(this).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f))
         val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;setBackgroundColor(white);elevation=dp(8).toFloat()}
-        listOf("خانه","کوپ‌ها","مراحل","انبار","گزارش").forEach{item->
-            val v=TextView(this).apply{text=item;gravity=Gravity.CENTER;textSize=10f;setTextColor(if(item==selected)teal else muted);setPadding(dp(2),dp(13),dp(2),dp(13));setOnClickListener{screenHistory.clear();clearHistoryOnNextNavigation=true;when(item){"خانه"->dashboard();"کوپ‌ها"->blocksPage();"مراحل"->stagesPage();"انبار"->inventoryPage();"گزارش"->reportsPage()}}}
+        listOf("خانه","کوپ‌ها","مراحل","انبار","فروش","گزارش").forEach{item->
+            val v=TextView(this).apply{text=item;gravity=Gravity.CENTER;textSize=10f;setTextColor(if(item==selected)teal else muted);setPadding(dp(2),dp(13),dp(2),dp(13));setOnClickListener{screenHistory.clear();clearHistoryOnNextNavigation=true;when(item){"خانه"->dashboard();"کوپ‌ها"->blocksPage();"مراحل"->stagesPage();"انبار"->inventoryPage();"فروش"->salesPage();"گزارش"->reportsPage()}}}
             bar.addView(v,LinearLayout.LayoutParams(0,-2,1f))
         }
         outer.addView(bar);return outer
