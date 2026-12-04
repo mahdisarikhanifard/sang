@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null, 3) {
+class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE blocks(
             id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, stoneType TEXT,
@@ -48,6 +48,12 @@ class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE slabs ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1")
         if (oldVersion < 3) db.execSQL("ALTER TABLE slabs ADD COLUMN availableQuantity INTEGER NOT NULL DEFAULT 1")
+        if (oldVersion < 4) {
+            // Existing dimensions were stored in centimeters and thickness in millimeters.
+            // Convert them once to meters. Existing slab area is already m² and must not change.
+            db.execSQL("UPDATE blocks SET length=length/100.0, width=width/100.0, height=height/100.0")
+            db.execSQL("UPDATE slabs SET lengthCm=lengthCm/100.0, widthCm=widthCm/100.0, thicknessMm=thicknessMm/1000.0")
+        }
     }
 
     fun insert(table: String, values: ContentValues): Long = writableDatabase.insert(table, null, values)

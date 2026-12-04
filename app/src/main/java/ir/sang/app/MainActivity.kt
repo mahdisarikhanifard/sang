@@ -71,15 +71,30 @@ class MainActivity : Activity() {
     }
 
     private fun blocksPage() {
-        val p=page(); p.addView(header("پرونده‌های کوپ","هر کوپ یک پرونده مستقل دارد"))
+        val p=page(); p.addView(header("پرونده‌های کوپ","جست‌وجو بر اساس شماره، وضعیت فرآوری، نوع سنگ و مشخصات خرید"))
         p.addView(primary("＋ ایجاد پرونده کوپ"){blockForm()})
-        var count=0
-        db.rows("SELECT id,code,stoneType,status FROM blocks ORDER BY id DESC") {
-            count++
-            val id=it.getLong(0); val code=it.getString(1)?: ""; val type=it.getString(2)?: "سنگ"; val status=it.getString(3)?: ""
-            action(p,"کوپ "+code,type+" • "+status){blockDetail(id)}
+        val f=fields(listOf("شماره / کد کوپ","نوع سنگ","وضعیت فرآوری","نام معدن","فروشنده"))
+        f[2].hint="وضعیت: خریداری‌شده، در حال فرآوری، تکمیل‌شده..."
+        val filterBox=f[0].parent as? ViewGroup
+        if(filterBox!=null)p.addView(filterBox)
+        val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        fun runSearch(){
+            results.removeAllViews()
+            val args=arrayOf("%"+f[0].text.toString().trim()+"%","%"+f[1].text.toString().trim()+"%","%"+f[2].text.toString().trim()+"%","%"+f[3].text.toString().trim()+"%","%"+f[4].text.toString().trim()+"%")
+            var found=0
+            db.rows("""SELECT id,code,stoneType,status,quarry,supplier,weight FROM blocks
+                WHERE code LIKE ? AND COALESCE(stoneType,'') LIKE ? AND COALESCE(status,'') LIKE ?
+                AND COALESCE(quarry,'') LIKE ? AND COALESCE(supplier,'') LIKE ? ORDER BY id DESC""",args){
+                found++
+                val id=it.getLong(0);val code=it.getString(1)?: "";val type=it.getString(2)?: "سنگ";val status=it.getString(3)?: ""
+                action(results,"کوپ "+code,type+" • "+status,
+                    "معدن: "+(it.getString(4)?: "—")+" • فروشنده: "+(it.getString(5)?: "—")+" • وزن: "+fmt(it.getDouble(6))+" تن"){blockDetail(id)}
+            }
+            if(found==0)results.addView(empty("کوپی پیدا نشد","عبارت جست‌وجو یا فیلتر وضعیت و نوع سنگ را تغییر دهید."))
         }
-        if(count==0) p.addView(empty("هنوز کوپی ثبت نشده است","برای شروع، پرونده اولین کوپ را ایجاد کنید."))
+        p.addView(primary("جست‌وجو / اعمال فیلتر"){runSearch()})
+        p.addView(primary("پاک کردن فیلترها"){f.forEach{it.setText("")};runSearch()})
+        p.addView(results);runSearch()
         setContentView(navigation(p,"کوپ‌ها"))
     }
 
@@ -147,7 +162,7 @@ class MainActivity : Activity() {
         val area=db.decimalScalar("SELECT COALESCE(SUM(area*availableQuantity),0) FROM slabs WHERE status='موجود'")
         val count=db.scalar("SELECT COALESCE(SUM(availableQuantity),0) FROM slabs WHERE status='موجود'")
         p.addView(statRow(stat("متراژ موجود",fmt(area)+" م²","قابل فروش"),stat("تعداد موجود",count.toString(),"عدد اسلب")))
-        val f=fields(listOf("نام یا کد اسلب / کد کوپ","کیفیت","طول (سانتی‌متر)","عرض (سانتی‌متر)","ضخامت (میلی‌متر)"))
+        val f=fields(listOf("نام یا کد اسلب / کد کوپ","کیفیت","طول (متر)","عرض (متر)","ضخامت (متر)"))
         val filterBox=f[0].parent as? ViewGroup
         if(filterBox!=null)p.addView(filterBox)
         val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -163,7 +178,7 @@ class MainActivity : Activity() {
                 AND CAST(s.thicknessMm AS TEXT) LIKE ? ORDER BY s.id DESC""",arrayOf(q,q,q,g,l,w,t)){
                 found++;val id=it.getLong(0);val code=it.getString(1)?: "اسلب";val unit=it.getDouble(2);val qty=it.getInt(3)
                 action(results,code+" • "+qty+" عدد • "+fmt(unit*qty)+" مترمربع",
-                    "کوپ "+(it.getString(6)?: "")+" • "+fmt(it.getDouble(7))+"×"+fmt(it.getDouble(8))+" سانتی‌متر • "+fmt(it.getDouble(5))+" میلی‌متر • "+(it.getString(4)?: "")){slabMenu(id,code,unit,qty)}
+                    "کوپ "+(it.getString(6)?: "")+" • "+fmt(it.getDouble(7))+"×"+fmt(it.getDouble(8))+" متر • ضخامت "+fmt(it.getDouble(5))+" متر • "+(it.getString(4)?: "")){slabMenu(id,code,unit,qty)}
             }
             if(found==0)results.addView(empty("موردی پیدا نشد","فیلترها را تغییر دهید."))
         }
@@ -183,7 +198,7 @@ class MainActivity : Activity() {
         db.rows("SELECT id,slabCode,area,quantity,availableQuantity,grade,thicknessMm,status,lengthCm,widthCm FROM slabs WHERE blockId=? ORDER BY id DESC",arrayOf(blockId.toString())){
             val id=it.getLong(0);val code=it.getString(1)?: "اسلب";val unit=it.getDouble(2);val producedQty=it.getInt(3);val available=it.getInt(4)
             action(p,code+" • تولید: "+producedQty+" عدد • موجود: "+available+" عدد • "+fmt(unit*producedQty)+" مترمربع",
-                (it.getString(5)?: "")+" • "+fmt(it.getDouble(8))+"×"+fmt(it.getDouble(9))+" سانتی‌متر • "+fmt(it.getDouble(6))+" میلی‌متر • "+(it.getString(7)?: "")){slabMenu(id,code,unit,available)}
+                (it.getString(5)?: "")+" • "+fmt(it.getDouble(8))+"×"+fmt(it.getDouble(9))+" متر • ضخامت "+fmt(it.getDouble(6))+" متر • "+(it.getString(7)?: "")){slabMenu(id,code,unit,available)}
         }
         p.addView(primary("＋ ثبت گروه اسلب"){slabForm(blockId)})
         setContentView(navigation(p,"کوپ‌ها"))
@@ -299,7 +314,7 @@ class MainActivity : Activity() {
     }
 
     private fun blockForm() {
-        val f=fields(listOf("کد کوپ (الزامی)","نوع سنگ","نام معدن","فروشنده","تاریخ خرید شمسی (۱۴۰۵/۰۹/۱۲)","وزن (تن)","طول (سانتی‌متر)","عرض (سانتی‌متر)","ارتفاع (سانتی‌متر)","قیمت خرید (ریال)","هزینه حمل (ریال)","توضیحات"))
+        val f=fields(listOf("کد کوپ (الزامی)","نوع سنگ","نام معدن","فروشنده","تاریخ خرید شمسی (۱۴۰۵/۰۹/۱۲)","وزن (تن)","طول (متر)","عرض (متر)","ارتفاع (متر)","قیمت خرید (ریال)","هزینه حمل (ریال)","توضیحات"))
         formDialog("ایجاد پرونده کوپ",f) {
             val code=f[0].text.toString().trim()
             if(code.isBlank()) { toast("کد کوپ الزامی است"); validationFailed=true; return@formDialog }
@@ -320,6 +335,7 @@ class MainActivity : Activity() {
         if(overhead) f[5].hint="سهم مساوی / بر اساس وزن / بر اساس متراژ" else f[5].visibility=View.GONE
         val expenseNames=mutableListOf<String>()
         db.rows("SELECT name FROM stages WHERE active=1 ORDER BY sortOrder,id"){expenseNames.add(it.getString(0)?: "")}
+        var selectedExpenseTitle=""
         lateinit var basis:Spinner
         val parent=f[1].parent as? ViewGroup
         val options=if(overhead) listOf("مبلغ توافقی کل کارخانه") else listOf("مبلغ توافقی برای کل کوپ","نرخ بر اساس مترمربع اسلب","نرخ بر اساس وزن کوپ (تن)")
@@ -347,7 +363,7 @@ class MainActivity : Activity() {
             if(expenseNames.isEmpty()) toast("ابتدا از بخش عنوان هزینه‌ها، عنوان جدید تعریف کنید.")
             else AlertDialog.Builder(this).setTitle("انتخاب عنوان هزینه")
                 .setItems(expenseNames.toTypedArray()){_,index->
-                    val chosen=expenseNames[index];f[0].setText(chosen)
+                    val chosen=expenseNames[index];selectedExpenseTitle=chosen;f[0].setText(chosen)
                     db.rows("SELECT defaultRate FROM stages WHERE name=? AND active=1 LIMIT 1",arrayOf(chosen)){c->if(f[1].text.isBlank())f[1].setText(c.getLong(0).toString())}
                     if(chosen.contains("کود")&&!overhead) basis.setSelection(2)
                     refreshPreview()
@@ -364,7 +380,8 @@ class MainActivity : Activity() {
         })
         refreshPreview()
         formDialog(if(overhead) "ثبت هزینه عمومی کارخانه" else "ثبت هزینه کوپ",f) {
-            if(f[0].text.isBlank()) {toast("عنوان هزینه را از فهرست انتخاب کنید؛ برای افزودن عنوان، وارد بخش عنوان هزینه‌ها شوید.");validationFailed=true;return@formDialog}
+            val chosenTitle=selectedExpenseTitle.ifBlank { f[0].text.toString().trim() }
+            if(chosenTitle.isBlank() || !expenseNames.contains(chosenTitle)) {toast("عنوان هزینه را از فهرست انتخاب کنید؛ برای افزودن عنوان، وارد بخش عنوان هزینه‌ها شوید.");validationFailed=true;return@formDialog}
             val rate=longNum(f[1].text.toString())
             if(rate<=0) {toast("مبلغ یا نرخ را وارد کنید");validationFailed=true;return@formDialog}
             val selection=if(overhead)0 else basis.selectedItemPosition
@@ -375,18 +392,18 @@ class MainActivity : Activity() {
             val unit=when(selection){1->"مترمربع";2->"تن";else->"کل کوپ"}
             val v=ContentValues().apply {
                 if(blockId!=null)put("blockId",blockId)
-                put("title",f[0].text.toString().trim());put("category","")
+                put("title",chosenTitle);put("category","")
                 put("amount",total);put("quantity",quantity);put("unit",unit);put("expenseDate",f[4].text.toString())
                 put("isOverhead",if(overhead)1 else 0);put("allocation",if(overhead)f[5].text.toString() else "")
                 put("notes",f[6].text.toString())
             }
-            db.insert("expenses",v);toast("هزینه «"+f[0].text+"» ثبت شد: "+money(total)+" ریال")
+            db.insert("expenses",v);toast("هزینه «"+chosenTitle+"» ثبت شد: "+money(total)+" ریال")
             if(blockId!=null)blockDetail(blockId)else dashboard()
         }
     }
 
     private fun slabForm(blockId:Long) {
-        val f=fields(listOf("کد / نام گروه اسلب (اختیاری)","طول هر اسلب (سانتی‌متر)","عرض هر اسلب (سانتی‌متر)","ضخامت (میلی‌متر)","درجه کیفیت","تعداد اسلب تولیدشده","توضیحات"))
+        val f=fields(listOf("کد / نام گروه اسلب (اختیاری)","طول هر اسلب (متر)","عرض هر اسلب (متر)","ضخامت (متر)","درجه کیفیت","تعداد اسلب تولیدشده","توضیحات"))
         val oldArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         val oldCount=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         val preview=TextView(this).apply{textSize=14f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(10),dp(8),dp(10),dp(12))}
@@ -394,7 +411,7 @@ class MainActivity : Activity() {
         if(box!=null)box.addView(preview,box.indexOfChild(f[1]))
         f[5].setText("1")
         fun updatePreview(){
-            val unit=number(f[1].text.toString())*number(f[2].text.toString())/10000.0
+            val unit=number(f[1].text.toString())*number(f[2].text.toString())
             val qty=number(f[5].text.toString()).toInt().coerceAtLeast(0)
             preview.text="متراژ یک اسلب: "+fmt(unit)+" مترمربع\nتعداد این گروه: "+qty+" عدد\nمتراژ کل گروه: "+fmt(unit*qty)+" مترمربع\nتولید قبلی کوپ: "+oldCount+" عدد • "+fmt(oldArea)+" مترمربع\nپس از ثبت: "+(oldCount+qty)+" عدد • "+fmt(oldArea+unit*qty)+" مترمربع"
         }
@@ -404,7 +421,7 @@ class MainActivity : Activity() {
             val l=number(f[1].text.toString());val w=number(f[2].text.toString());val qty=number(f[5].text.toString()).toInt()
             if(l<=0||w<=0){toast("طول و عرض هر اسلب را وارد کنید");validationFailed=true;return@formDialog}
             if(qty<=0){toast("تعداد اسلب باید حداقل یک عدد باشد");validationFailed=true;return@formDialog}
-            val unit=l*w/10000.0
+            val unit=l*w
             val code=f[0].text.toString().trim().ifBlank{"SL-"+blockId+"-"+java.lang.System.currentTimeMillis()}
             val v=ContentValues().apply{put("blockId",blockId);put("slabCode",code);put("lengthCm",l);put("widthCm",w);put("thicknessMm",number(f[3].text.toString()));put("area",unit);put("quantity",qty);put("availableQuantity",qty);put("grade",f[4].text.toString().ifBlank{"درجه یک"});put("notes",f[6].text.toString())}
             db.insert("slabs",v)
@@ -476,7 +493,7 @@ class MainActivity : Activity() {
                         if(formatted!=value.toString()) { editing=true; e.setText(formatted); e.setSelection(formatted.length); editing=false }
                     }
                 })
-            } else if(name.contains("سانتی‌متر") || name.contains("میلی‌متر") || name.contains("وزن (تن)") || name.contains("متراژ") || name.contains("مقدار") || name.contains("تعداد")) {
+            } else if(name.contains("(متر)") || name.contains("وزن (تن)") || name.contains("متراژ") || name.contains("مقدار") || name.contains("تعداد")) {
                 e.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             } else if(name.contains("ریال") || name.contains("مبلغ") || name.contains("قیمت") || (name.contains("هزینه") && !name.contains("عنوان")) || name.contains("نرخ")) {
                 e.inputType=android.text.InputType.TYPE_CLASS_NUMBER
