@@ -45,10 +45,19 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if(Build.VERSION.SDK_INT<33) handleBackPress() else super.onBackPressed()
+        handleBackPress()
     }
     private fun handleBackPress() {
-        if(screenHistory.isNotEmpty()) goBack() else finish()
+        if(screenHistory.isNotEmpty()) {
+            goBack()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("خروج از برنامه")
+                .setMessage("آیا می‌خواهید از برنامه خارج شوید؟")
+                .setPositiveButton("خروج") { _, _ -> finish() }
+                .setNegativeButton("ادامه کار", null)
+                .show()
+        }
     }
     private fun goBack() {
         if(screenHistory.isEmpty()) return
@@ -198,14 +207,13 @@ class MainActivity : Activity() {
     }
     private fun salesPage() {
         val p=page()
-        p.addView(header("فروش اسلب","ثبت اسلب تولیدشده، فروش و جست‌وجوی سوابق"))
+        p.addView(header("فروش اسلب","ثبت فروش و جست‌وجوی سوابق فروش"))
         val totalSales=db.scalar("SELECT COUNT(*) FROM sales")
         val soldArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM sales")
         val revenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales")
         val soldCount=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM sales")
         p.addView(statRow(stat("تعداد فاکتور",totalSales.toString(),"ثبت فروش"),stat("متراژ فروخته‌شده",fmt(soldArea)+" م²","مترمربع")))
         p.addView(statRow(stat("تعداد اسلب فروخته‌شده",soldCount.toString(),"ثبت‌های جدید"),stat("مبلغ کل فروش",money(revenue),"ریال")))
-        p.addView(primary("＋ ثبت اسلب تولیدشده"){registerSlabFromSales()})
         p.addView(primary("＋ ثبت فروش جدید"){chooseSlabForSale()})
         p.addView(section("جست‌وجو و گزارش فروش","فیلتر بر اساس کد اسلب، کد کوپ، مشتری و تاریخ"))
         val f=fields(listOf("کد اسلب","کد کوپ","نام مشتری","تاریخ فروش (۱۴۰۵/۰۹/۱۲)"))
@@ -243,21 +251,6 @@ class MainActivity : Activity() {
         setContentView(navigation(p,"فروش"))
     }
 
-    private fun registerSlabFromSales() {
-        val ids=mutableListOf<Long>()
-        val labels=mutableListOf<String>()
-        db.rows("SELECT id,code,stoneType FROM blocks ORDER BY id DESC"){
-            ids.add(it.getLong(0));labels.add((it.getString(1)?: "")+" • "+(it.getString(2)?: "سنگ"))
-        }
-        if(ids.isEmpty()){
-            AlertDialog.Builder(this).setTitle("ثبت اسلب").setMessage("ابتدا یک پرونده کوپ ثبت کنید تا اسلب به آن متصل شود.")
-                .setPositiveButton("ثبت کوپ"){_,_->blockForm()}.setNegativeButton("بستن",null).show()
-            return
-        }
-        AlertDialog.Builder(this).setTitle("انتخاب کوپ برای ثبت اسلب")
-            .setItems(labels.toTypedArray()){_,which->slabForm(ids[which],true)}.setNegativeButton("انصراف",null).show()
-    }
-
     private fun chooseSlabForSale() {
         val ids=mutableListOf<Long>();val labels=mutableListOf<String>()
         db.rows("""SELECT s.id,s.slabCode,s.availableQuantity,s.area,b.code
@@ -268,8 +261,10 @@ class MainActivity : Activity() {
                 " • موجود: "+it.getInt(2)+" عدد • "+fmt(it.getDouble(3)*it.getInt(2))+" مترمربع")
         }
         if(ids.isEmpty()){
-            AlertDialog.Builder(this).setTitle("ثبت فروش").setMessage("در حال حاضر اسلب قابل فروش در انبار وجود ندارد.")
-                .setPositiveButton("ثبت اسلب"){_,_->registerSlabFromSales()}.setNegativeButton("بستن",null).show()
+            AlertDialog.Builder(this).setTitle("موجودی قابل فروش نیست")
+                .setMessage("ابتدا از بخش پرونده‌های کوپ، تولید اسلب را ثبت کنید؛ سپس فروش را انجام دهید.")
+                .setPositiveButton("رفتن به پرونده‌های کوپ"){_,_->blocksPage()}
+                .setNegativeButton("بستن",null).show()
             return
         }
         AlertDialog.Builder(this).setTitle("انتخاب گروه اسلب برای فروش")
@@ -305,6 +300,22 @@ class MainActivity : Activity() {
         val production=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE grade NOT LIKE '%ضایعات%'")
         val sold=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM sales")
         val revenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales")
+        var costOfGoodsSold=0L
+        var linkedSoldArea=0.0
+        db.rows("SELECT DISTINCT blockId FROM sales WHERE blockId IS NOT NULL") { saleBlock ->
+            val blockId=saleBlock.getLong(0)
+            val blockSoldArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM sales WHERE blockId=?",arrayOf(blockId.toString()))
+            val goodArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(blockId.toString()))
+            val blockBase=db.scalar("SELECT COALESCE(SUM(purchaseCost+transportCost),0) FROM blocks WHERE id=?",arrayOf(blockId.toString()))
+            val blockDirect=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE blockId=? AND isOverhead=0",arrayOf(blockId.toString()))
+            val blockCost=blockBase+blockDirect+allocatedOverhead(blockId)
+            if(goodArea>0 && blockSoldArea>0) {
+                costOfGoodsSold += (blockCost*(blockSoldArea/goodArea)).toLong()
+                linkedSoldArea += blockSoldArea
+            }
+        }
+        val unlinkedSoldArea=(sold-linkedSoldArea).coerceAtLeast(0.0)
+        val grossProfit=revenue-costOfGoodsSold
         p.addView(info("خلاصه هزینه و تولید",listOf(
             "تعداد پرونده کوپ" to db.scalar("SELECT COUNT(*) FROM blocks").toString(),
             "خرید و حمل" to money(purchase)+" ریال",
@@ -313,9 +324,10 @@ class MainActivity : Activity() {
             "متراژ تولید سالم" to fmt(production)+" مترمربع",
             "متراژ فروخته‌شده" to fmt(sold)+" مترمربع",
             "درآمد فروش" to money(revenue)+" ریال",
-            "میانگین هزینه / متر تولید" to if(production>0) money((cost/production).toLong())+" ریال" else "—",
-            "سود ناخالص تخمینی" to money(revenue-(if(production>0) (cost*sold/production).toLong() else 0L))+" ریال"
+            "بهای تمام‌شده اسلب‌های فروخته‌شده" to money(costOfGoodsSold)+" ریال",
+            "سود ناخالص بر مبنای فروش ثبت‌شده" to money(grossProfit)+" ریال"
         )))
+        if(unlinkedSoldArea>0.0001) p.addView(note("توجه: برای "+fmt(unlinkedSoldArea)+" مترمربع از فروش‌های قدیمی، کوپ مرتبط ثبت نشده است؛ بنابراین بهای تمام‌شده این مقدار در محاسبه سود ناخالص منظور نشده است."))
         p.addView(section("بهای تمام‌شده به تفکیک کوپ","هزینه خرید، حمل، مستقیم و سهم هزینه عمومی"))
         db.rows("SELECT id,code,purchaseCost,transportCost,weight FROM blocks ORDER BY id DESC") { c ->
             val id=c.getLong(0); val code=c.getString(1)?: ""
@@ -715,18 +727,34 @@ class MainActivity : Activity() {
             while(screenHistory.size>30)screenHistory.removeFirst()
         }
         val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
-        val topBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(5),dp(12),dp(5));setBackgroundColor(white);elevation=dp(3).toFloat()}
-        val back=TextView(this).apply{text="‹  بازگشت";textSize=14f;gravity=Gravity.CENTER;setTextColor(teal);setPadding(dp(10),0,dp(10),0);isClickable=true;isFocusable=true;setOnClickListener{goBack()}}
-        back.background=rounded(Color.rgb(232,244,241),12);back.minWidth=dp(94);back.minimumWidth=dp(94);topBar.addView(back,LinearLayout.LayoutParams(-2,dp(44)))
+        val topBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(10),dp(16),dp(10));setBackgroundColor(white);elevation=dp(3).toFloat()}
         topBar.addView(label(selected,14,navy,true),LinearLayout.LayoutParams(0,-2,1f))
         outer.addView(topBar)
-        outer.addView(ScrollView(this).apply{addView(content)},LinearLayout.LayoutParams(-1,0,1f))
+        outer.addView(ScrollView(this).apply{isFillViewport=false;addView(content)},LinearLayout.LayoutParams(-1,0,1f))
         val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;setBackgroundColor(white);elevation=dp(8).toFloat()}
         listOf("خانه","کوپ‌ها","مراحل","انبار","فروش","گزارش").forEach{item->
             val v=TextView(this).apply{text=item;gravity=Gravity.CENTER;textSize=10f;setTextColor(if(item==selected)teal else muted);setPadding(dp(2),dp(13),dp(2),dp(13));setOnClickListener{screenHistory.clear();clearHistoryOnNextNavigation=true;when(item){"خانه"->dashboard();"کوپ‌ها"->blocksPage();"مراحل"->stagesPage();"انبار"->inventoryPage();"فروش"->salesPage();"گزارش"->reportsPage()}}}
             bar.addView(v,LinearLayout.LayoutParams(0,-2,1f))
         }
-        outer.addView(bar);return outer
+        outer.addView(bar)
+        val backArea=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            gravity=Gravity.CENTER
+            setPadding(dp(14),dp(7),dp(14),dp(12))
+            setBackgroundColor(white)
+            elevation=dp(5).toFloat()
+        }
+        val back=Button(this).apply {
+            text="‹  بازگشت به صفحه قبل"
+            isAllCaps=false
+            textSize=14f
+            setTextColor(teal)
+            backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(232,244,241))
+            setOnClickListener { handleBackPress() }
+        }
+        backArea.addView(back,LinearLayout.LayoutParams(-1,dp(46)))
+        outer.addView(backArea)
+        return outer
     }
     private fun label(t:String,size:Int,color:Int,bold:Boolean)=TextView(this).apply{text=t;textSize=size.toFloat();setTextColor(color);gravity=Gravity.RIGHT or Gravity.CENTER_VERTICAL;typeface=if(bold)Typeface.create("sans-serif",Typeface.BOLD) else Typeface.create("sans-serif",Typeface.NORMAL);textDirection=View.TEXT_DIRECTION_RTL}
     private fun rounded(color:Int,r:Int)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(r).toFloat();setStroke(dp(1),if(color==white)Color.rgb(230,235,239) else color)}
