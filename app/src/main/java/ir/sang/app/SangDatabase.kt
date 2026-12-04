@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null, 1) {
+class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE blocks(
             id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, stoneType TEXT,
@@ -24,7 +24,7 @@ class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null
         db.execSQL("""CREATE TABLE slabs(
             id INTEGER PRIMARY KEY AUTOINCREMENT, blockId INTEGER NOT NULL, slabCode TEXT,
             lengthCm REAL DEFAULT 0, widthCm REAL DEFAULT 0, thicknessMm REAL DEFAULT 0,
-            area REAL DEFAULT 0, grade TEXT DEFAULT 'درجه یک', status TEXT DEFAULT 'موجود',
+            area REAL DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 1, availableQuantity INTEGER NOT NULL DEFAULT 1, grade TEXT DEFAULT 'درجه یک', status TEXT DEFAULT 'موجود',
             notes TEXT, FOREIGN KEY(blockId) REFERENCES blocks(id))""")
         db.execSQL("""CREATE TABLE sales(
             id INTEGER PRIMARY KEY AUTOINCREMENT, slabId INTEGER, blockId INTEGER,
@@ -45,7 +45,10 @@ class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null
         db.execSQL("INSERT INTO settings(key,value) VALUES('currency','ریال')")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE slabs ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1")
+        if (oldVersion < 3) db.execSQL("ALTER TABLE slabs ADD COLUMN availableQuantity INTEGER NOT NULL DEFAULT 1")
+    }
 
     fun insert(table: String, values: ContentValues): Long = writableDatabase.insert(table, null, values)
     fun rows(sql: String, args: Array<String> = emptyArray(), action: (android.database.Cursor) -> Unit) {

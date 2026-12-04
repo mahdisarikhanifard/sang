@@ -54,7 +54,7 @@ class MainActivity : Activity() {
         p.addView(section("نمای کلی کارخانه","خلاصه وضعیت خرید، تولید و موجودی"))
         val blocks=db.scalar("SELECT COUNT(*) FROM blocks")
         val active=db.scalar("SELECT COUNT(*) FROM blocks WHERE status NOT IN ('تکمیل‌شده','بسته‌شده')")
-        val area=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE status='موجود'")
+        val area=db.decimalScalar("SELECT COALESCE(SUM(area*availableQuantity),0) FROM slabs WHERE status='موجود'")
         val costs=db.scalar("SELECT COALESCE(SUM(purchaseCost+transportCost),0) FROM blocks")+db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")
         p.addView(statRow(stat("تعداد کوپ‌ها",blocks.toString(),"پرونده ثبت‌شده"),stat("در حال فرآوری",active.toString(),"پرونده فعال")))
         p.addView(statRow(stat("موجودی اسلب",fmt(area)+" م²","قابل فروش"),stat("هزینه ثبت‌شده",money(costs),"ریال")))
@@ -91,8 +91,8 @@ class MainActivity : Activity() {
         }
         val expenses=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE blockId=? AND isOverhead=0",arrayOf(id.toString()))
         val overhead=allocatedOverhead(id)
-        val area=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
-        val n=db.scalar("SELECT COUNT(*) FROM slabs WHERE blockId=?",arrayOf(id.toString()))
+        val area=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
+        val n=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(id.toString()))
         val totalCost=purchase+transport+expenses+overhead
         val p=page(); p.addView(header("پرونده کوپ "+code,type+" • "+status))
         p.addView(info("مشخصات خرید",listOf("معدن" to quarry,"فروشنده" to supplier,"وزن" to fmt(weight)+" تن","خرید" to money(purchase)+" ریال","حمل" to money(transport)+" ریال","هزینه مستقیم" to money(expenses)+" ریال","سهم هزینه عمومی" to money(overhead)+" ریال")))
@@ -100,7 +100,7 @@ class MainActivity : Activity() {
         p.addView(info("بهای تمام‌شده کوپ",listOf("کل هزینه تخصیص‌یافته" to money(totalCost)+" ریال","هزینه هر مترمربع" to if(area>0) money((totalCost/area).toLong())+" ریال" else "پس از ثبت تولید")))
         p.addView(section("عملیات پرونده","هر ثبت به همین کوپ متصل می‌شود"))
         action(p,"＋ ثبت هزینه / مرحله فرآوری","برش، رزین، توری، ساب، پولیش و غیره"){expenseForm(id,false)}
-        action(p,"▦ ثبت اسلب تولیدشده","ابعاد، ضخامت، درجه کیفیت و متراژ خودکار"){slabForm(id)}
+        action(p,"▦ ثبت اسلب تولیدشده","ابعاد، تعداد، ضخامت، کیفیت و متراژ خودکار"){slabForm(id)}
         action(p,"▤ ریز هزینه‌های کوپ","مشاهده هزینه‌های مستقیم"){expensesPage(id)}
         action(p,"▧ اسلب‌های این کوپ","مشاهده خروجی تولید"){slabsPage(id)}
         action(p,"✎ تغییر وضعیت پرونده","خریداری‌شده، در حال فرآوری، تکمیل‌شده یا بسته‌شده"){statusDialog(id,status)}
@@ -143,38 +143,57 @@ class MainActivity : Activity() {
     }
 
     private fun inventoryPage() {
-        val p=page(); p.addView(header("انبار اسلب","موجودی آماده فروش"))
-        val area=db.scalar("SELECT CAST(COALESCE(SUM(area),0) AS INTEGER) FROM slabs WHERE status='موجود'")
-        val count=db.scalar("SELECT COUNT(*) FROM slabs WHERE status='موجود'")
-        p.addView(statRow(stat("متراژ موجود",fmt(area.toDouble())+" م²","قابل فروش"),stat("تعداد اسلب",count.toString(),"در انبار")))
-        db.rows("SELECT s.id,s.slabCode,s.area,s.grade,s.thicknessMm,b.code FROM slabs s JOIN blocks b ON b.id=s.blockId WHERE s.status='موجود' ORDER BY s.id DESC") {
-            val id=it.getLong(0); val code=it.getString(1)?: "اسلب"; val a=it.getDouble(2); val grade=it.getString(3)?: ""; val thick=it.getDouble(4); val block=it.getString(5)?: ""
-            action(p,code+" • "+fmt(a)+" مترمربع","کوپ "+block+" • "+fmt(thick)+" میلی‌متر • "+grade){slabMenu(id,code,a)}
+        val p=page();p.addView(header("انبار اسلب","جست‌وجو بر اساس نام، کوپ، کیفیت و ابعاد"))
+        val area=db.decimalScalar("SELECT COALESCE(SUM(area*availableQuantity),0) FROM slabs WHERE status='موجود'")
+        val count=db.scalar("SELECT COALESCE(SUM(availableQuantity),0) FROM slabs WHERE status='موجود'")
+        p.addView(statRow(stat("متراژ موجود",fmt(area)+" م²","قابل فروش"),stat("تعداد موجود",count.toString(),"عدد اسلب")))
+        val f=fields(listOf("نام یا کد اسلب / کد کوپ","کیفیت","طول (سانتی‌متر)","عرض (سانتی‌متر)","ضخامت (میلی‌متر)"))
+        val filterBox=f[0].parent as? ViewGroup
+        if(filterBox!=null)p.addView(filterBox)
+        val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        fun runSearch(){
+            results.removeAllViews()
+            val q="%"+f[0].text.toString().trim()+"%";val g="%"+f[1].text.toString().trim()+"%"
+            val l="%"+f[2].text.toString().trim()+"%";val w="%"+f[3].text.toString().trim()+"%";val t="%"+f[4].text.toString().trim()+"%"
+            var found=0
+            db.rows("""SELECT s.id,s.slabCode,s.area,s.availableQuantity,s.grade,s.thicknessMm,b.code,s.lengthCm,s.widthCm
+                FROM slabs s JOIN blocks b ON b.id=s.blockId
+                WHERE s.status='موجود' AND (s.slabCode LIKE ? OR b.code LIKE ? OR s.grade LIKE ?)
+                AND s.grade LIKE ? AND CAST(s.lengthCm AS TEXT) LIKE ? AND CAST(s.widthCm AS TEXT) LIKE ?
+                AND CAST(s.thicknessMm AS TEXT) LIKE ? ORDER BY s.id DESC""",arrayOf(q,q,q,g,l,w,t)){
+                found++;val id=it.getLong(0);val code=it.getString(1)?: "اسلب";val unit=it.getDouble(2);val qty=it.getInt(3)
+                action(results,code+" • "+qty+" عدد • "+fmt(unit*qty)+" مترمربع",
+                    "کوپ "+(it.getString(6)?: "")+" • "+fmt(it.getDouble(7))+"×"+fmt(it.getDouble(8))+" سانتی‌متر • "+fmt(it.getDouble(5))+" میلی‌متر • "+(it.getString(4)?: "")){slabMenu(id,code,unit,qty)}
+            }
+            if(found==0)results.addView(empty("موردی پیدا نشد","فیلترها را تغییر دهید."))
         }
-        if(count==0L) p.addView(empty("موجودی خالی است","اسلب را از داخل پرونده کوپ ثبت کنید."))
+        p.addView(primary("جست‌وجو / اعمال فیلتر"){runSearch()})
+        p.addView(primary("پاک کردن فیلترها"){f.forEach{it.setText("")};runSearch()})
+        p.addView(results);runSearch()
+        p.addView(note("هر ردیف نماینده یک گروه اسلب هم‌اندازه است و تعداد و متراژ کل آن نمایش داده می‌شود."))
         setContentView(navigation(p,"انبار"))
     }
-
     private fun slabsPage(blockId:Long) {
         val p=page()
-        val totalCount=db.scalar("SELECT COUNT(*) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
-        val totalArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
-        p.addView(header("اسلب‌های کوپ","تعداد کل: "+totalCount+" عدد • جمع متراژ: "+fmt(totalArea)+" مترمربع"))
-        p.addView(statRow(stat("تعداد اسلب",totalCount.toString(),"عدد ثبت‌شده"),stat("جمع متراژ",fmt(totalArea)+" م²","کل تولید کوپ")))
-        db.rows("SELECT id,slabCode,area,grade,thicknessMm,status FROM slabs WHERE blockId=? ORDER BY id DESC",arrayOf(blockId.toString())) {
-            val id=it.getLong(0); val code=it.getString(1)?: "اسلب"; val a=it.getDouble(2)
-            action(p,code+" • "+fmt(a)+" مترمربع",(it.getString(3)?: "")+" • "+fmt(it.getDouble(4))+" میلی‌متر • "+(it.getString(5)?: "")){slabMenu(id,code,a)}
+        val produced=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+        val area=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+        val stock=db.scalar("SELECT COALESCE(SUM(availableQuantity),0) FROM slabs WHERE blockId=? AND status='موجود'",arrayOf(blockId.toString()))
+        p.addView(header("اسلب‌های کوپ","تولید: "+produced+" عدد • موجود: "+stock+" عدد • متراژ تولید: "+fmt(area)+" مترمربع"))
+        p.addView(statRow(stat("تعداد تولید",produced.toString(),"عدد ثبت‌شده"),stat("متراژ تولید",fmt(area)+" م²","کل تولید کوپ")))
+        db.rows("SELECT id,slabCode,area,quantity,availableQuantity,grade,thicknessMm,status,lengthCm,widthCm FROM slabs WHERE blockId=? ORDER BY id DESC",arrayOf(blockId.toString())){
+            val id=it.getLong(0);val code=it.getString(1)?: "اسلب";val unit=it.getDouble(2);val producedQty=it.getInt(3);val available=it.getInt(4)
+            action(p,code+" • تولید: "+producedQty+" عدد • موجود: "+available+" عدد • "+fmt(unit*producedQty)+" مترمربع",
+                (it.getString(5)?: "")+" • "+fmt(it.getDouble(8))+"×"+fmt(it.getDouble(9))+" سانتی‌متر • "+fmt(it.getDouble(6))+" میلی‌متر • "+(it.getString(7)?: "")){slabMenu(id,code,unit,available)}
         }
-        p.addView(primary("＋ ثبت اسلب"){slabForm(blockId)})
+        p.addView(primary("＋ ثبت گروه اسلب"){slabForm(blockId)})
         setContentView(navigation(p,"کوپ‌ها"))
     }
-
     private fun reportsPage() {
         val p=page(); p.addView(header("گزارش مدیریتی","نمای مالی و عملکرد تولید"))
         val purchase=db.scalar("SELECT COALESCE(SUM(purchaseCost+transportCost),0) FROM blocks")
         val expense=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")
         val cost=purchase+expense
-        val production=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE grade NOT LIKE '%ضایعات%'")
+        val production=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE grade NOT LIKE '%ضایعات%'")
         val sold=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM sales")
         val revenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales")
         p.addView(info("خلاصه هزینه و تولید",listOf(
@@ -194,7 +213,7 @@ class MainActivity : Activity() {
             val base=c.getLong(2)+c.getLong(3)
             val direct=db.scalar("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE blockId=? AND isOverhead=0",arrayOf(id.toString()))
             val overheadShare=allocatedOverhead(id)
-            val blockArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
+            val blockArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=? AND grade NOT LIKE '%ضایعات%'",arrayOf(id.toString()))
             val totalBlock=base+direct+overheadShare
             action(p,"کوپ "+code,"هزینه کل: "+money(totalBlock)+" ریال • تولید: "+fmt(blockArea)+" م² • هر متر: "+if(blockArea>0) money((totalBlock/blockArea).toLong())+" ریال" else "تولید ثبت نشده") { blockDetail(id) }
         }
@@ -206,7 +225,7 @@ class MainActivity : Activity() {
         var blockWeight=0.0
         var blockArea=0.0
         db.rows("SELECT weight FROM blocks WHERE id=?",arrayOf(blockId.toString())) { blockWeight=it.getDouble(0) }
-        blockArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+        blockArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         var share=0L
         db.rows("SELECT amount,allocation FROM expenses WHERE isOverhead=1") { c ->
             val amount=c.getLong(0)
@@ -217,7 +236,7 @@ class MainActivity : Activity() {
                     if(total>0) blockWeight/total else 0.0
                 }
                 method.contains("متراژ") -> {
-                    val total=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs")
+                    val total=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs")
                     if(total>0) blockArea/total else 0.0
                 }
                 else -> {
@@ -311,7 +330,7 @@ class MainActivity : Activity() {
         var blockWeight=0.0; var blockArea=0.0
         if(blockId!=null) {
             db.rows("SELECT weight FROM blocks WHERE id=?",arrayOf(blockId.toString())){blockWeight=it.getDouble(0)}
-            blockArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+            blockArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         }
         fun refreshPreview() {
             val rate=longNum(f[1].text.toString())
@@ -367,42 +386,33 @@ class MainActivity : Activity() {
     }
 
     private fun slabForm(blockId:Long) {
-        val f=fields(listOf("کد اسلب (اختیاری؛ خودکار ساخته می‌شود)","طول اسلب (سانتی‌متر)","عرض اسلب (سانتی‌متر)","ضخامت (میلی‌متر)","درجه کیفیت","توضیحات"))
-        val existingArea=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
-        val existingCount=db.scalar("SELECT COUNT(*) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+        val f=fields(listOf("کد / نام گروه اسلب (اختیاری)","طول هر اسلب (سانتی‌متر)","عرض هر اسلب (سانتی‌متر)","ضخامت (میلی‌متر)","درجه کیفیت","تعداد اسلب تولیدشده","توضیحات"))
+        val oldArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+        val oldCount=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
         val preview=TextView(this).apply{textSize=14f;setTextColor(teal);gravity=Gravity.RIGHT;setPadding(dp(10),dp(8),dp(10),dp(12))}
         val box=f[0].parent as? ViewGroup
         if(box!=null)box.addView(preview,box.indexOfChild(f[1]))
-        fun updateArea(){
-            val l=number(f[1].text.toString());val w=number(f[2].text.toString())
-            val current=l*w/10000.0
-            preview.text="متراژ این اسلب: "+fmt(current)+" مترمربع\\nتعداد اسلب‌های ثبت‌شده: "+existingCount+" عدد\\nجمع متراژ قبلی: "+fmt(existingArea)+" مترمربع\\nجمع کل پس از ثبت این اسلب: "+fmt(existingArea+current)+" مترمربع"
+        f[5].setText("1")
+        fun updatePreview(){
+            val unit=number(f[1].text.toString())*number(f[2].text.toString())/10000.0
+            val qty=number(f[5].text.toString()).toInt().coerceAtLeast(0)
+            preview.text="متراژ یک اسلب: "+fmt(unit)+" مترمربع\nتعداد این گروه: "+qty+" عدد\nمتراژ کل گروه: "+fmt(unit*qty)+" مترمربع\nتولید قبلی کوپ: "+oldCount+" عدد • "+fmt(oldArea)+" مترمربع\nپس از ثبت: "+(oldCount+qty)+" عدد • "+fmt(oldArea+unit*qty)+" مترمربع"
         }
-        updateArea()
-        val watcher=object:TextWatcher {
-            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){updateArea()}
-            override fun afterTextChanged(s:Editable?){}
-        }
-        f[1].addTextChangedListener(watcher);f[2].addTextChangedListener(watcher)
-        formDialog("ثبت یک اسلب تولیدشده",f) {
-            val l=number(f[1].text.toString());val w=number(f[2].text.toString())
-            if(l<=0||w<=0){toast("طول و عرض اسلب را به سانتی‌متر وارد کنید");validationFailed=true;return@formDialog}
-            val area=l*w/10000.0
+        val watcher=object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){updatePreview()};override fun afterTextChanged(s:Editable?){}}
+        f[1].addTextChangedListener(watcher);f[2].addTextChangedListener(watcher);f[5].addTextChangedListener(watcher);updatePreview()
+        formDialog("ثبت گروه اسلب تولیدشده",f){
+            val l=number(f[1].text.toString());val w=number(f[2].text.toString());val qty=number(f[5].text.toString()).toInt()
+            if(l<=0||w<=0){toast("طول و عرض هر اسلب را وارد کنید");validationFailed=true;return@formDialog}
+            if(qty<=0){toast("تعداد اسلب باید حداقل یک عدد باشد");validationFailed=true;return@formDialog}
+            val unit=l*w/10000.0
             val code=f[0].text.toString().trim().ifBlank{"SL-"+blockId+"-"+java.lang.System.currentTimeMillis()}
-            val v=ContentValues().apply {
-                put("blockId",blockId);put("slabCode",code);put("lengthCm",l);put("widthCm",w)
-                put("thicknessMm",number(f[3].text.toString()));put("area",area)
-                put("grade",f[4].text.toString().ifBlank{"درجه یک"});put("notes",f[5].text.toString())
-            }
+            val v=ContentValues().apply{put("blockId",blockId);put("slabCode",code);put("lengthCm",l);put("widthCm",w);put("thicknessMm",number(f[3].text.toString()));put("area",unit);put("quantity",qty);put("availableQuantity",qty);put("grade",f[4].text.toString().ifBlank{"درجه یک"});put("notes",f[6].text.toString())}
             db.insert("slabs",v)
-            val newCount=db.scalar("SELECT COUNT(*) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
-            val newTotal=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
-            toast("اسلب ثبت شد؛ تعداد کل: "+newCount+" • متراژ کل: "+fmt(newTotal)+" مترمربع")
-            blockDetail(blockId)
+            val totalCount=db.scalar("SELECT COALESCE(SUM(quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+            val totalArea=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE blockId=?",arrayOf(blockId.toString()))
+            toast("گروه ثبت شد؛ تعداد کل: "+totalCount+" • متراژ کل: "+fmt(totalArea)+" مترمربع");blockDetail(blockId)
         }
     }
-
     private fun stageForm() {
         val f=fields(listOf("عنوان هزینه","واحد پیش‌فرض (توضیحی)","نرخ پیشنهادی (ریال)","ترتیب نمایش"))
         formDialog("افزودن عنوان هزینه",f) {
@@ -419,33 +429,30 @@ class MainActivity : Activity() {
         }.setNegativeButton("انصراف",null).show()
     }
 
-    private fun slabMenu(id:Long,code:String,area:Double) {
-        AlertDialog.Builder(this).setTitle(code).setMessage("متراژ: "+fmt(area)+" مترمربع")
-            .setItems(arrayOf("ثبت فروش","خارج کردن از موجودی / ضایعات")){_,which->
-                if(which==0) saleForm(id,area) else {
-                    db.update("slabs",ContentValues().apply{put("status","خارج‌شده");put("grade","ضایعات")},"id=?",arrayOf(id.toString()))
-                    inventoryPage()
-                }
+    private fun slabMenu(id:Long,code:String,unitArea:Double,quantity:Int) {
+        if(quantity<=0){AlertDialog.Builder(this).setTitle(code).setMessage("این گروه موجودی قابل فروش ندارد.").setPositiveButton("بستن",null).show();return}
+        AlertDialog.Builder(this).setTitle(code).setMessage("تعداد موجود: "+quantity+" عدد\nمتراژ هر اسلب: "+fmt(unitArea)+" مترمربع\nمتراژ موجود گروه: "+fmt(unitArea*quantity)+" مترمربع")
+            .setItems(arrayOf("ثبت فروش تعدادی","خارج کردن کل موجودی گروه از انبار / ضایعات")){_,which->
+                if(which==0)saleForm(id,unitArea,quantity) else {db.update("slabs",ContentValues().apply{put("status","خارج‌شده");put("grade","ضایعات");put("availableQuantity",0)},"id=?",arrayOf(id.toString()));inventoryPage()}
             }.setNegativeButton("بستن",null).show()
     }
-
-    private fun saleForm(slabId:Long,available:Double) {
+    private fun saleForm(slabId:Long,unitArea:Double,availableCount:Int) {
         var blockId=0L
         db.rows("SELECT blockId FROM slabs WHERE id=?",arrayOf(slabId.toString())){blockId=it.getLong(0)}
-        val f=fields(listOf("متراژ فروش (مترمربع)","قیمت هر متر (ریال)","نام مشتری","تاریخ فروش شمسی (۱۴۰۵/۰۹/۱۲)","توضیحات"))
-        f[0].setText(fmt(available))
-        formDialog("ثبت فروش اسلب",f) {
-            val a=number(f[0].text.toString()); val price=longNum(f[1].text.toString())
-            if(a<=0 || a>available) { toast("متراژ فروش نامعتبر است"); validationFailed=true; return@formDialog }
-            val total=(a*price).toLong()
-            val v=ContentValues().apply { put("blockId",blockId); put("saleDate",f[3].text.toString()); put("area",a); put("unitPrice",price); put("total",total); put("customer",f[2].text.toString()); put("notes",f[4].text.toString()) }
+        val f=fields(listOf("تعداد اسلب فروخته‌شده","قیمت هر مترمربع (ریال)","نام مشتری","تاریخ فروش شمسی (۱۴۰۵/۰۹/۱۲)","توضیحات"))
+        f[0].setText(availableCount.toString())
+        formDialog("ثبت فروش اسلب",f){
+            val qty=number(f[0].text.toString()).toInt();val price=longNum(f[1].text.toString())
+            if(qty<=0||qty>availableCount){toast("تعداد فروش باید بین ۱ تا "+availableCount+" باشد");validationFailed=true;return@formDialog}
+            val soldArea=unitArea*qty;val total=(soldArea*price).toLong()
+            val v=ContentValues().apply{put("blockId",blockId);put("saleDate",f[3].text.toString());put("area",soldArea);put("unitPrice",price);put("total",total);put("customer",f[2].text.toString());put("notes",f[4].text.toString())}
             db.insert("sales",v)
-            if(available-a<0.0001) db.update("slabs",ContentValues().apply{put("status","فروخته‌شده")},"id=?",arrayOf(slabId.toString()))
-            else db.update("slabs",ContentValues().apply{put("area",available-a)},"id=?",arrayOf(slabId.toString()))
-            toast("فروش ثبت شد: "+money(total)+" ریال"); inventoryPage()
+            val remain=availableCount-qty
+            val changes=ContentValues().apply{put("availableQuantity",remain);if(remain==0)put("status","فروخته‌شده")}
+            db.update("slabs",changes,"id=?",arrayOf(slabId.toString()))
+            toast("فروش "+qty+" اسلب ("+fmt(soldArea)+" مترمربع) ثبت شد: "+money(total)+" ریال");inventoryPage()
         }
     }
-
     private fun fields(names:List<String>):List<EditText> {
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8));layoutDirection=View.LAYOUT_DIRECTION_RTL}
         val result=names.map { name ->
@@ -469,7 +476,7 @@ class MainActivity : Activity() {
                         if(formatted!=value.toString()) { editing=true; e.setText(formatted); e.setSelection(formatted.length); editing=false }
                     }
                 })
-            } else if(name.contains("سانتی‌متر") || name.contains("میلی‌متر") || name.contains("وزن (تن)") || name.contains("متراژ") || name.contains("مقدار")) {
+            } else if(name.contains("سانتی‌متر") || name.contains("میلی‌متر") || name.contains("وزن (تن)") || name.contains("متراژ") || name.contains("مقدار") || name.contains("تعداد")) {
                 e.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             } else if(name.contains("ریال") || name.contains("مبلغ") || name.contains("قیمت") || (name.contains("هزینه") && !name.contains("عنوان")) || name.contains("نرخ")) {
                 e.inputType=android.text.InputType.TYPE_CLASS_NUMBER
