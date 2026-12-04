@@ -227,8 +227,8 @@ class MainActivity : Activity() {
                 val price=it.getLong(3);val total=it.getLong(4);val customer=it.getString(5)?: "—"
                 val notes=it.getString(6)?: "";val qty=it.getInt(7)
                 val slab=it.getString(8)?: "اسلب";val block=it.getString(9)?: ""
-                action(results,"فروش "+slab,money(total)+" ریال • "+fmt(area)+" مترمربع • "+qty+" اسلب",
-                    "کوپ "+block+" • مشتری: "+customer+" • تاریخ: "+date+" • نرخ هر متر: "+money(price)+" ریال"){
+                action(results,"فروش "+slab,
+                    money(total)+" ریال • "+fmt(area)+" مترمربع • "+qty+" اسلب • کوپ "+block+" • مشتری: "+customer+" • تاریخ: "+date+" • نرخ هر متر: "+money(price)+" ریال"){
                     AlertDialog.Builder(this).setTitle("جزئیات فروش "+slab)
                         .setMessage("کد کوپ: "+block+"\nتعداد اسلب: "+qty+"\nمتراژ فروش: "+fmt(area)+" مترمربع\nقیمت هر مترمربع: "+money(price)+" ریال\nمبلغ کل: "+money(total)+" ریال\nمشتری: "+customer+"\nتاریخ: "+date+"\nتوضیحات: "+notes)
                         .setPositiveButton("بستن",null).show()
