@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null, 4) {
+class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE blocks(
             id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, stoneType TEXT,
@@ -29,7 +29,7 @@ class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null
         db.execSQL("""CREATE TABLE sales(
             id INTEGER PRIMARY KEY AUTOINCREMENT, slabId INTEGER, blockId INTEGER,
             saleDate TEXT, area REAL DEFAULT 0, unitPrice INTEGER DEFAULT 0,
-            total INTEGER DEFAULT 0, customer TEXT, notes TEXT)""")
+            total INTEGER DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 0, customer TEXT, notes TEXT)""")
         db.execSQL("""CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)""")
         val defaults = listOf(
             "برش کوپ" to "مبلغ ثابت", "رزین و توری" to "مترمربع",
@@ -54,6 +54,7 @@ class SangDatabase(context: Context) : SQLiteOpenHelper(context, "sang.db", null
             db.execSQL("UPDATE blocks SET length=length/100.0, width=width/100.0, height=height/100.0")
             db.execSQL("UPDATE slabs SET lengthCm=lengthCm/100.0, widthCm=widthCm/100.0, thicknessMm=thicknessMm/1000.0")
         }
+        if (oldVersion < 5) db.execSQL("ALTER TABLE sales ADD COLUMN quantity INTEGER NOT NULL DEFAULT 0")
     }
 
     fun insert(table: String, values: ContentValues): Long = writableDatabase.insert(table, null, values)
