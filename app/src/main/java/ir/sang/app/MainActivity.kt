@@ -300,6 +300,7 @@ class MainActivity : Activity() {
         val production=db.decimalScalar("SELECT COALESCE(SUM(area*quantity),0) FROM slabs WHERE grade NOT LIKE '%ضایعات%'")
         val sold=db.decimalScalar("SELECT COALESCE(SUM(area),0) FROM sales")
         val revenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales")
+        val linkedRevenue=db.scalar("SELECT COALESCE(SUM(total),0) FROM sales WHERE blockId IS NOT NULL")
         var costOfGoodsSold=0L
         var linkedSoldArea=0.0
         db.rows("SELECT DISTINCT blockId FROM sales WHERE blockId IS NOT NULL") { saleBlock ->
@@ -315,7 +316,7 @@ class MainActivity : Activity() {
             }
         }
         val unlinkedSoldArea=(sold-linkedSoldArea).coerceAtLeast(0.0)
-        val grossProfit=revenue-costOfGoodsSold
+        val grossProfit=linkedRevenue-costOfGoodsSold
         p.addView(info("خلاصه هزینه و تولید",listOf(
             "تعداد پرونده کوپ" to db.scalar("SELECT COUNT(*) FROM blocks").toString(),
             "خرید و حمل" to money(purchase)+" ریال",
@@ -324,8 +325,9 @@ class MainActivity : Activity() {
             "متراژ تولید سالم" to fmt(production)+" مترمربع",
             "متراژ فروخته‌شده" to fmt(sold)+" مترمربع",
             "درآمد فروش" to money(revenue)+" ریال",
+            "درآمد فروش‌های متصل به کوپ" to money(linkedRevenue)+" ریال",
             "بهای تمام‌شده اسلب‌های فروخته‌شده" to money(costOfGoodsSold)+" ریال",
-            "سود ناخالص بر مبنای فروش ثبت‌شده" to money(grossProfit)+" ریال"
+            "سود ناخالص فروش‌های دارای کوپ" to money(grossProfit)+" ریال"
         )))
         if(unlinkedSoldArea>0.0001) p.addView(note("توجه: برای "+fmt(unlinkedSoldArea)+" مترمربع از فروش‌های قدیمی، کوپ مرتبط ثبت نشده است؛ بنابراین بهای تمام‌شده این مقدار در محاسبه سود ناخالص منظور نشده است."))
         p.addView(section("بهای تمام‌شده به تفکیک کوپ","هزینه خرید، حمل، مستقیم و سهم هزینه عمومی"))
