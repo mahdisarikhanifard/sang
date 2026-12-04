@@ -87,8 +87,7 @@ class MainActivity : Activity() {
                 AND COALESCE(quarry,'') LIKE ? AND COALESCE(supplier,'') LIKE ? ORDER BY id DESC""",args){
                 found++
                 val id=it.getLong(0);val code=it.getString(1)?: "";val type=it.getString(2)?: "سنگ";val status=it.getString(3)?: ""
-                action(results,"کوپ "+code,type+" • "+status,
-                    "معدن: "+(it.getString(4)?: "—")+" • فروشنده: "+(it.getString(5)?: "—")+" • وزن: "+fmt(it.getDouble(6))+" تن"){blockDetail(id)}
+                action(results,"کوپ "+code,type+" • "+status+" • معدن: "+(it.getString(4)?: "—")+" • فروشنده: "+(it.getString(5)?: "—")+" • وزن: "+fmt(it.getDouble(6))+" تن"){blockDetail(id)}
             }
             if(found==0)results.addView(empty("کوپی پیدا نشد","عبارت جست‌وجو یا فیلتر وضعیت و نوع سنگ را تغییر دهید."))
         }
